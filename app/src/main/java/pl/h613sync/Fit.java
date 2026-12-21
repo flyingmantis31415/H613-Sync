@@ -22,25 +22,25 @@ final class Fit {
     }
     static class Def {int global;boolean big;int[][] fields;int devLength;}
     static Workout parse(byte[] b)throws IOException{
-        need(b.length>=14,"Za krótki FIT");int header=u(b,0);
-        need(header>=12 && header<=b.length-2 && b[8]=='.'&&b[9]=='F'&&b[10]=='I'&&b[11]=='T',"Nieprawidłowy nagłówek FIT");
-        long length=le(b,4,4);need(length+b[0]+2==b.length,"Niezgodny rozmiar FIT");
-        need(crc(b,b.length)==0,"Nieprawidłowe CRC FIT");
-        if(header==14)need(crc(b,14)==0||le(b,12,2)==0,"Nieprawidłowe CRC nagłówka");
+        need(b.length>=14,"FIT file too short");int header=u(b,0);
+        need(header>=12 && header<=b.length-2 && b[8]=='.'&&b[9]=='F'&&b[10]=='I'&&b[11]=='T',"Invalid FIT header");
+        long length=le(b,4,4);need(length+b[0]+2==b.length,"FIT file size mismatch");
+        need(crc(b,b.length)==0,"Invalid FIT CRC");
+        if(header==14)need(crc(b,14)==0||le(b,12,2)==0,"Invalid header CRC");
         Def[] defs=new Def[16];Workout w=new Workout();int p=header,limit=b.length-2;long prev=-1;
         while(p<limit){
             int h=u(b,p++);boolean compressed=(h&128)!=0;int local=compressed?(h>>5)&3:h&15;
             if(!compressed&&(h&64)!=0){
-                need(p+5<=limit,"Ucięta definicja FIT");Def d=new Def();d.big=u(b,p+1)==1;d.global=(int)number(b,p+2,2,d.big);int n=u(b,p+4);p+=5;
-                need(p+n*3<=limit,"Ucięte pola FIT");d.fields=new int[n][3];
+                need(p+5<=limit,"Truncated FIT definition");Def d=new Def();d.big=u(b,p+1)==1;d.global=(int)number(b,p+2,2,d.big);int n=u(b,p+4);p+=5;
+                need(p+n*3<=limit,"Truncated FIT fields");d.fields=new int[n][3];
                 for(int i=0;i<n;i++){for(int k=0;k<3;k++)d.fields[i][k]=u(b,p++);}
-                if((h&32)!=0){need(p<limit,"Brak pól dodatkowych");int count=u(b,p++);need(p+count*3<=limit,"Ucięte pola dodatkowe");for(int i=0;i<count;i++){d.devLength+=u(b,p+1);p+=3;}}
+                if((h&32)!=0){need(p<limit,"Missing developer fields");int count=u(b,p++);need(p+count*3<=limit,"Truncated developer fields");for(int i=0;i<count;i++){d.devLength+=u(b,p+1);p+=3;}}
                 defs[local]=d;continue;
             }
-            Def d=defs[local];need(d!=null,"Brak definicji komunikatu");Map<Integer,Long> m=new HashMap<>();
-            if(compressed){need(prev>=0,"Brak czasu bazowego");long t=(prev&~31L)|(h&31);if(t<prev)t+=32;m.put(253,t);}
-            for(int[] f:d.fields){if(compressed&&f[0]==253)continue;need(p+f[1]<=limit,"Ucięty rekord");if(f[1]>0&&f[1]<=4)m.put(f[0],number(b,p,f[1],d.big));p+=f[1];}
-            need(p+d.devLength<=limit,"Ucięte dane dodatkowe");p+=d.devLength;
+            Def d=defs[local];need(d!=null,"Missing message definition");Map<Integer,Long> m=new HashMap<>();
+            if(compressed){need(prev>=0,"Missing base timestamp");long t=(prev&~31L)|(h&31);if(t<prev)t+=32;m.put(253,t);}
+            for(int[] f:d.fields){if(compressed&&f[0]==253)continue;need(p+f[1]<=limit,"Truncated record");if(f[1]>0&&f[1]<=4)m.put(f[0],number(b,p,f[1],d.big));p+=f[1];}
+            need(p+d.devLength<=limit,"Truncated developer data");p+=d.devLength;
             if(m.containsKey(253)&&m.get(253)<0xffffffffL)prev=m.get(253);
             if(d.global==0){w.serial=m.getOrDefault(3,0L);w.manufacturer=m.getOrDefault(1,107L).intValue();w.product=m.getOrDefault(2,340L).intValue();w.start=m.getOrDefault(4,0L);}
             if(d.global==20&&m.containsKey(253)&&m.containsKey(3)){
@@ -48,11 +48,11 @@ final class Fit {
             }
             if(d.global==18){w.start=m.getOrDefault(2,w.start);w.end=m.getOrDefault(253,0L);Long kcal=m.get(11);if(kcal!=null&&kcal>=0&&kcal<65535)w.recordedCalories=kcal.intValue();}
         }
-        need(!w.samples.isEmpty(),"Brak prawidłowych próbek tętna");w.samples.sort(Comparator.comparingLong(s->s.time));
+        need(!w.samples.isEmpty(),"No valid heart rate samples");w.samples.sort(Comparator.comparingLong(s->s.time));
         long first=w.samples.get(0).time,last=w.samples.get(w.samples.size()-1).time;
         if(w.start<=0||w.start>first||first-w.start>3600)w.start=first;
         if(w.end<last||w.end-last>3600)w.end=last;
-        need(w.duration()>0&&w.duration()<=172800,"Nieprawidłowy czas aktywności");
+        need(w.duration()>0&&w.duration()<=172800,"Invalid activity duration");
         return w;
     }
     static class Profile {

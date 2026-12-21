@@ -1,0 +1,45 @@
+name: Build H613 Sync
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;34.0.0" "build-tools;35.0.0"
+      - name: Build unsigned APK
+        run: gradle --no-daemon :app:assembleRelease
+      - name: Prepare unsigned APK for local signing
+        run: |
+          set -eu
+          mkdir -p dist
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -f -v 4 app/build/outputs/apk/release/app-release-unsigned.apk dist/H613Sync-unsigned.apk
+          "$tools/zipalign" -c -v 4 dist/H613Sync-unsigned.apk
+          cp "$tools/lib/apksigner.jar" dist/apksigner.jar
+          git rev-parse HEAD > dist/commit.txt
+          (cd dist && sha256sum H613Sync-unsigned.apk apksigner.jar > SHA256SUMS)
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: H613Sync-build
+          path: dist/
+          if-no-files-found: error

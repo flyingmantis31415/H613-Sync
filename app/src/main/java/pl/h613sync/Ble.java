@@ -25,91 +25,91 @@ final class Ble {
     void state(String s){trace(s);listener.status(s,ready,busy);}
     static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte x:b)s.append(String.format(Locale.ROOT,"%02X ",x&255));return s.toString().trim();}
     void setupFail(String reason){disconnect();state(reason);}
-    void prepared(){negotiating=false;clearTimeout();ready=true;busy=false;state("Połączono z H613 • MTU "+mtusize);h.postDelayed(()->{if(ready&&!busy)readList();},600);}
-    void negotiate(){negotiating=true;state("Uzgadnianie MTU…");try{if(!gatt.requestMtu(247)){state("MTU nie został uzgodniony; próbuję odczytać listę.");prepared();return;}}catch(Exception e){trace(e.toString());prepared();return;}clearTimeout();timeout=()->{if(negotiating){state("Brak odpowiedzi MTU; próbuję odczytać listę.");prepared();}};h.postDelayed(timeout,4500);}
+    void prepared(){negotiating=false;clearTimeout();ready=true;busy=false;state("Connected to H613 • MTU "+mtusize);h.postDelayed(()->{if(ready&&!busy)readList();},600);}
+    void negotiate(){negotiating=true;state("Negotiating MTU…");try{if(!gatt.requestMtu(247)){state("MTU negotiation failed; attempting to read the workout list.");prepared();return;}}catch(Exception e){trace(e.toString());prepared();return;}clearTimeout();timeout=()->{if(negotiating){state("No MTU response; attempting to read the workout list.");prepared();}};h.postDelayed(timeout,4500);}
     void deadline(int ms,String s){clearTimeout();timeout=()->fail(s);h.postDelayed(timeout,ms);}
     void clearTimeout(){if(timeout!=null)h.removeCallbacks(timeout);timeout=null;}
     void fail(String msg){clearTimeout();if(settle!=null)h.removeCallbacks(settle);listing=false;transfer=null;queue.clear();busy=false;state(msg);}
     void stopScan(){if(scanning&&scanner!=null)try{scanner.stopScan(scanCallback);}catch(Exception ignored){}scanning=false;h.removeCallbacks(stopSearch);}
-    final Runnable stopSearch=()->{stopScan();if(gatt==null)state("Skanowanie zakończone. Wybierz znaleziony pasek.");};
+    final Runnable stopSearch=()->{stopScan();if(gatt==null)state("Scan complete. Select your strap.");};
     final ScanCallback scanCallback=new ScanCallback(){
         @Override public void onScanResult(int type,ScanResult r){h.post(()->{try{
             if(!scanning)return;String n=r.getScanRecord()==null?null:r.getScanRecord().getDeviceName();
             if(n==null)n=r.getDevice().getName();
             if(n!=null&&n.toUpperCase(Locale.ROOT).contains("H613"))listener.device(n,r.getDevice().getAddress());
         }catch(Exception e){fail(e.getMessage());}});}
-        @Override public void onScanFailed(int code){h.post(()->{stopScan();state("Błąd skanowania: "+code);});}
+        @Override public void onScanFailed(int code){h.post(()->{stopScan();state("Scan error: "+code);});}
     };
-    void scan(){try{if(adapter==null||!adapter.isEnabled()){state("Włącz Bluetooth.");return;}disconnect();scanner=adapter.getBluetoothLeScanner();if(scanner==null){state("Bluetooth niedostępny.");return;}scanning=true;scanner.startScan(scanCallback);state("Szukam H613…");h.postDelayed(stopSearch,12000);}catch(Exception e){fail(e.toString());}}
+    void scan(){try{if(adapter==null||!adapter.isEnabled()){state("Turn on Bluetooth.");return;}disconnect();scanner=adapter.getBluetoothLeScanner();if(scanner==null){state("Bluetooth unavailable.");return;}scanning=true;scanner.startScan(scanCallback);state("Searching for H613…");h.postDelayed(stopSearch,12000);}catch(Exception e){fail(e.toString());}}
     void connect(String address){
         disconnect();try{
-            if(adapter==null||!adapter.isEnabled()){state("Włącz Bluetooth.");return;}
-            busy=true;state("Łączenie z "+address+"…");gatt=adapter.getRemoteDevice(address).connectGatt(ctx,false,cb,BluetoothDevice.TRANSPORT_LE);
-            if(gatt==null){setupFail("Nie utworzono połączenia GATT.");return;}
-            clearTimeout();timeout=()->setupFail("Przekroczono czas łączenia. Wybudź pasek i spróbuj ponownie.");h.postDelayed(timeout,25000);
+            if(adapter==null||!adapter.isEnabled()){state("Turn on Bluetooth.");return;}
+            busy=true;state("Connecting to "+address+"…");gatt=adapter.getRemoteDevice(address).connectGatt(ctx,false,cb,BluetoothDevice.TRANSPORT_LE);
+            if(gatt==null){setupFail("Could not establish a GATT connection.");return;}
+            clearTimeout();timeout=()->setupFail("Connection timed out. Wake the strap and try again.");h.postDelayed(timeout,25000);
         }catch(Exception e){fail(e.toString());}
     }
-    void disconnect(){stopScan();clearTimeout();if(settle!=null)h.removeCallbacks(settle);BluetoothGatt old=gatt;gatt=null;try{if(old!=null){old.disconnect();old.close();}}catch(Exception ignored){}ready=false;busy=false;link=false;negotiating=false;batteryReading=false;batteryTried=false;listener.battery(-1);listing=false;transfer=null;queue.clear();ctrl=null;data=null;mtusize=23;state("Rozłączono");}
+    void disconnect(){stopScan();clearTimeout();if(settle!=null)h.removeCallbacks(settle);BluetoothGatt old=gatt;gatt=null;try{if(old!=null){old.disconnect();old.close();}}catch(Exception ignored){}ready=false;busy=false;link=false;negotiating=false;batteryReading=false;batteryTried=false;listener.battery(-1);listing=false;transfer=null;queue.clear();ctrl=null;data=null;mtusize=23;state("Disconnected");}
     boolean isCurrent(BluetoothGatt g){return g==gatt;}
     void scheduleBattery(){if(!ready||busy||batteryTried)return;BluetoothGatt g=gatt;h.postDelayed(()->{if(gatt==g&&ready&&!busy&&!batteryTried)readBattery();},500);}
     void readBattery(){
         if(!ready||busy||batteryTried)return;batteryTried=true;
-        try{BluetoothGattService svc=gatt.getService(BAT_SERVICE);BluetoothGattCharacteristic c=svc==null?null:svc.getCharacteristic(BAT_LEVEL);if(c==null){trace("Brak usługi Battery Level");return;}
-            batteryReading=true;busy=true;state("Odczyt baterii…");if(!gatt.readCharacteristic(c)){finishBattery(-1);return;}clearTimeout();timeout=()->{trace("Brak odpowiedzi baterii");finishBattery(-1);};h.postDelayed(timeout,3500);
-        }catch(Exception e){trace("Bateria: "+e);finishBattery(-1);}
+        try{BluetoothGattService svc=gatt.getService(BAT_SERVICE);BluetoothGattCharacteristic c=svc==null?null:svc.getCharacteristic(BAT_LEVEL);if(c==null){trace("Battery Level unavailable");return;}
+            batteryReading=true;busy=true;state("Reading battery level…");if(!gatt.readCharacteristic(c)){finishBattery(-1);return;}clearTimeout();timeout=()->{trace("No battery response");finishBattery(-1);};h.postDelayed(timeout,3500);
+        }catch(Exception e){trace("Battery: "+e);finishBattery(-1);}
     }
-    void finishBattery(int level){if(!batteryReading)return;batteryReading=false;clearTimeout();busy=false;listener.battery(level);state(idleStatus.isEmpty()?"Połączono z H613":idleStatus);}
+    void finishBattery(int level){if(!batteryReading)return;batteryReading=false;clearTimeout();busy=false;listener.battery(level);state(idleStatus.isEmpty()?"Connected to H613":idleStatus);}
     void onBattery(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int status){byte[] b=value==null?new byte[0]:value.clone();h.post(()->{if(isCurrent(g)&&batteryReading&&c.getUuid().equals(BAT_LEVEL)){int n=status==0&&b.length>=1?(b[0]&255):-1;trace("Battery Level: "+n+" status="+status);finishBattery(n>=0&&n<=100?n:-1);}});}
     final BluetoothGattCallback cb=new BluetoothGattCallback(){
-        @Override public void onConnectionStateChange(BluetoothGatt g,int status,int newState){h.post(()->{if(!isCurrent(g))return;trace("GATT: status="+status+", stan="+newState);if(status!=0||newState==BluetoothProfile.STATE_DISCONNECTED){disconnect();state("Rozłączono • GATT "+status);return;}if(newState==BluetoothProfile.STATE_CONNECTED){link=true;state("Połączenie BLE aktywne. Odczyt usług…");try{if(!g.discoverServices())setupFail("Nie można odczytać usług.");}catch(Exception e){setupFail(e.toString());}}});}
-        @Override public void onServicesDiscovered(BluetoothGatt g,int status){h.post(()->{if(!isCurrent(g))return;trace("Usługi: status="+status+", liczba="+g.getServices().size());BluetoothGattService s=g.getService(SERVICE);if(status!=0||s==null){setupFail("Nie znaleziono protokołu H613.");return;}ctrl=s.getCharacteristic(CTRL);data=s.getCharacteristic(DATA);if(ctrl==null||data==null){setupFail("Brak kanałów transmisji CC05/CC06.");return;}state("Usługi H613 wykryte. Włączam powiadomienia…");subscribe(ctrl);});}
+        @Override public void onConnectionStateChange(BluetoothGatt g,int status,int newState){h.post(()->{if(!isCurrent(g))return;trace("GATT: status="+status+", state="+newState);if(status!=0||newState==BluetoothProfile.STATE_DISCONNECTED){disconnect();state("Disconnected • GATT "+status);return;}if(newState==BluetoothProfile.STATE_CONNECTED){link=true;state("BLE connected. Discovering services…");try{if(!g.discoverServices())setupFail("Could not discover services.");}catch(Exception e){setupFail(e.toString());}}});}
+        @Override public void onServicesDiscovered(BluetoothGatt g,int status){h.post(()->{if(!isCurrent(g))return;trace("Services: status="+status+", count="+g.getServices().size());BluetoothGattService s=g.getService(SERVICE);if(status!=0||s==null){setupFail("H613 protocol service not found.");return;}ctrl=s.getCharacteristic(CTRL);data=s.getCharacteristic(DATA);if(ctrl==null||data==null){setupFail("CC05/CC06 transfer channels unavailable.");return;}state("H613 services found. Enabling notifications…");subscribe(ctrl);});}
         @Override public void onMtuChanged(BluetoothGatt g,int mtu,int status){h.post(()->{if(!isCurrent(g))return;trace("MTU: "+mtu+", status="+status);if(status==0)mtusize=mtu;if(negotiating)prepared();});}
         @Override public void onDescriptorWrite(BluetoothGatt g,BluetoothGattDescriptor d,int status){h.post(()->{
             if(!isCurrent(g))return;trace("CCCD "+d.getCharacteristic().getUuid().toString().substring(0,8)+": status="+status);
-            if(status!=0){setupFail("Nie można uruchomić powiadomień: "+status);return;}
+            if(status!=0){setupFail("Could not enable notifications: "+status);return;}
             if(d.getCharacteristic().getUuid().equals(CTRL))subscribe(data);
             else if(d.getCharacteristic().getUuid().equals(DATA))negotiate();
         });}
         @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int status){onBattery(g,c,value,status);}
         @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int status){if(Build.VERSION.SDK_INT<33)onBattery(g,c,c.getValue(),status);}
-        @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){h.post(()->{if(isCurrent(g)){trace("TX status="+status);if(status!=0)fail("Błąd zapisu BLE: "+status);}});}
+        @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){h.post(()->{if(isCurrent(g)){trace("TX status="+status);if(status!=0)fail("BLE write error: "+status);}});}
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value){byte[] copy=value.clone();h.post(()->{if(isCurrent(g))receive(c.getUuid(),copy);});}
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){if(Build.VERSION.SDK_INT<33){byte[] value=c.getValue();if(value!=null){byte[] copy=value.clone();h.post(()->{if(isCurrent(g))receive(c.getUuid(),copy);});}}}
     };
     void subscribe(BluetoothGattCharacteristic c){
-        try{trace("Włączam notyfikacje "+c.getUuid().toString().substring(0,8));BluetoothGattDescriptor d=c.getDescriptor(CCC);if(d==null||!gatt.setCharacteristicNotification(c,true)){setupFail("Brak notyfikacji BLE.");return;}
+        try{trace("Enabling notifications for "+c.getUuid().toString().substring(0,8));BluetoothGattDescriptor d=c.getDescriptor(CCC);if(d==null||!gatt.setCharacteristicNotification(c,true)){setupFail("BLE notifications unavailable.");return;}
             boolean ok;if(Build.VERSION.SDK_INT>=33)ok=gatt.writeDescriptor(d,BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE)==0;else{d.setValue(BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE);ok=gatt.writeDescriptor(d);}
-            if(!ok)setupFail("Nie można ustawić notyfikacji.");
+            if(!ok)setupFail("Could not configure notifications.");
         }catch(Exception e){fail(e.toString());}
     }
     void write(byte[] command){
-        try{trace("TX "+hex(command));if(gatt==null||command.length>mtusize-3){fail("Komenda przekracza MTU.");return;}
+        try{trace("TX "+hex(command));if(gatt==null||command.length>mtusize-3){fail("Command exceeds MTU.");return;}
             boolean ok;if(Build.VERSION.SDK_INT>=33)ok=gatt.writeCharacteristic(ctrl,command,BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT)==0;
             else{ctrl.setWriteType(BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT);ctrl.setValue(command);ok=gatt.writeCharacteristic(ctrl);}
-            if(!ok)fail("Zapis BLE niedostępny. Spróbuj ponownie.");
+            if(!ok)fail("BLE write unavailable. Try again.");
         }catch(Exception e){fail(e.toString());}
     }
     void readList(){if(!ready||busy)return;busy=true;listing=true;names.clear();expected=-1;listAttempts=0;listRequest();}
-    void listRequest(){listAttempts++;state("Odczyt listy treningów ("+listAttempts+"/2)…");clearTimeout();timeout=()->{if(!listing)return;if(listAttempts<2)listRequest();else fail("Pasek nie odpowiedział na odczyt listy.");};h.postDelayed(timeout,6500);write(Protocol.list());}
-    void finishList(){if(!listing)return;listing=false;busy=false;clearTimeout();idleStatus=names.isEmpty()&&expected==0?"Pamięć paska: brak zapisanych treningów.":names.size()+" plików na pasku"+(expected>names.size()?" • lista niepełna":"");state(idleStatus);listener.files(new ArrayList<>(names));scheduleBattery();}
+    void listRequest(){listAttempts++;state("Reading workout list ("+listAttempts+"/2)…");clearTimeout();timeout=()->{if(!listing)return;if(listAttempts<2)listRequest();else fail("The strap did not respond to the list request.");};h.postDelayed(timeout,6500);write(Protocol.list());}
+    void finishList(){if(!listing)return;listing=false;busy=false;clearTimeout();idleStatus=names.isEmpty()&&expected==0?"Strap storage: no saved workouts.":names.size()+" files on strap"+(expected>names.size()?" • incomplete list":"");state(idleStatus);listener.files(new ArrayList<>(names));scheduleBattery();}
     void download(Collection<String> files){if(!ready||busy||files.isEmpty())return;queue.addAll(files);busy=true;next();}
-    void next(){if(!ready)return;if(queue.isEmpty()){busy=false;idleStatus="Pobieranie zakończone.";state(idleStatus);scheduleBattery();return;}transfer=new Protocol.Transfer(queue.remove());state("Pobieram "+transfer.name+"…");deadline(20000,"Brak danych pliku. Spróbuj ponownie po rozłączeniu.");write(Protocol.request(transfer.name));}
+    void next(){if(!ready)return;if(queue.isEmpty()){busy=false;idleStatus="Download complete.";state(idleStatus);scheduleBattery();return;}transfer=new Protocol.Transfer(queue.remove());state("Downloading "+transfer.name+"…");deadline(20000,"No file data received. Reconnect and try again.");write(Protocol.request(transfer.name));}
     void receive(UUID id,byte[] b){
         try{
             if(id.equals(CTRL))trace("RX "+hex(b));
             if(id.equals(CTRL)&&listing&&Protocol.header(b,0xf5,0x42)){
-                Fit.need(b.length>=9,"Ucięta odpowiedź listy");expected=(int)Fit.le(b,5,2);names.addAll(Protocol.names(b));trace("Lista: deklarowane="+expected+", odczytane="+names.size());if(settle!=null)h.removeCallbacks(settle);
+                Fit.need(b.length>=9,"Truncated list response");expected=(int)Fit.le(b,5,2);names.addAll(Protocol.names(b));trace("List: reported="+expected+", received="+names.size());if(settle!=null)h.removeCallbacks(settle);
                 settle=this::finishList;h.postDelayed(settle,names.size()>=expected?300:2500);return;
             }
             if(transfer==null)return;
-            if(id.equals(CTRL)&&Protocol.header(b,0xf5,0x25)){transfer.metadata(b);deadline(15000,"Nie dotarły wszystkie pakiety.");return;}
+            if(id.equals(CTRL)&&Protocol.header(b,0xf5,0x25)){transfer.metadata(b);deadline(15000,"Not all packets were received.");return;}
             if(id.equals(DATA)&&Protocol.header(b,0xf2,0x26)){
-                trace("RX DATA pakiet "+(b.length>=8?Fit.le(b,4,2):0)+" ("+b.length+" B)");byte[] full=transfer.packet(b);state("Pobieram "+transfer.name+" • "+transfer.bytes+" / "+transfer.length+" B");
+                trace("RX DATA packet "+(b.length>=8?Fit.le(b,4,2):0)+" ("+b.length+" B)");byte[] full=transfer.packet(b);state("Downloading "+transfer.name+" • "+transfer.bytes+" / "+transfer.length+" B");
                 if(full!=null){clearTimeout();String name=transfer.name;transfer=null;listener.file(name,full);
                     // No acknowledgement or delete is sent. Give the device time to finish.
                     h.postDelayed(()->{if(ready&&busy&&transfer==null)next();},1600);
-                }else deadline(15000,"Przerwana transmisja – plik nie został zapisany.");
+                }else deadline(15000,"Transfer interrupted — file was not saved.");
             }
-        }catch(Exception e){fail("Błąd: "+e.getMessage());}
+        }catch(Exception e){fail("Error: "+e.getMessage());}
     }
 }

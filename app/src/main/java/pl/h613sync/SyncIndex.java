@@ -18,6 +18,6 @@ final class SyncIndex {
     static String freeName(String desired,Set<String> occupied){
         if(!occupied.contains(desired))return desired;String base=desired.substring(0,desired.length()-4);
         for(int i=2;i<100000;i++){String candidate=base+"-"+i+".fit";if(!occupied.contains(candidate))return candidate;}
-        throw new IllegalStateException("Zbyt wiele plików o tej samej nazwie");
+        throw new IllegalStateException("Too many files with the same name");
     }
 }

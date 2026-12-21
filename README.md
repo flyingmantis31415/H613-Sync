@@ -1,53 +1,88 @@
-# H613 Sync v0.1.3 — wersja testowa
+# H613 Sync
 
-Natywna aplikacja Android (Android 12+), bez uprawnienia INTERNET i bez bibliotek zewnętrznych. Bez konta i chmury. Projekt Java, interfejs Android Views.
+H613 Sync is a native Android app (Android 12+) for downloading offline heart rate recordings directly from the Magene H613 chest strap over Bluetooth LE and exporting them as FIT files.
 
-## Pierwsze uruchomienie
+No OnelapFit account, cloud service, internet permission or bundled third-party libraries are required. The app is written in Java using Android Views. FIT files can be imported manually into Garmin Connect; direct upload is not supported.
 
-1. Zainstaluj podpisane APK; Android może poprosić o zgodę na instalację z tego źródła.
-2. Włącz Bluetooth. Zamknij OnelapFit i rozłącz nRF Connect.
-3. W aplikacji: Urządzenie → Skanuj Bluetooth → H613 → Połącz. Zezwól na dostęp do urządzeń w pobliżu. Możesz także wpisać adres Bluetooth paska.
-4. Aplikacja sama uzgodni MTU i zapisze subskrypcje CC05 oraz CC06; następnie odczyta listę.
-5. Pobierz trening. Najpierw testuj pojedynczy plik, później „Pobierz wszystkie”. Oryginały pozostają lokalnie.
-6. W zakładce Profil uzupełnij dane. Na karcie treningu wybierz Eksport FIT i rodzaj aktywności, następnie zapisz do Pobranych; importuj do Garmin Connect przez przeglądarkę. Judo zapisuje się jako generic (nazwa pliku Judo); dyscyplinę można zmienić w Garmin Connect.
-7. Opcja „Otwórz plik FIT z telefonu” pozwala sprawdzić konwersję bez połączenia z paskiem.
+## Getting started
 
-## Protokół i bezpieczeństwo danych
-- Nadawane są wyłącznie żądania listy i odczytu pliku (oraz standardowe operacje BLE dla notyfikacji i MTU).
-- Nie wysyłamy komend usuwania plików ani potwierdzenia zakończenia, którego skutek kasowania jest nieznany.
-- Plik zapisywany dopiero po odebraniu wszystkich pakietów, zgodności rozmiaru i poprawnym CRC FIT. Niekompletne dane są odrzucane.
-- Lista wielu plików i następujące po sobie transfery wymagają testu na fizycznym H613. Możliwe, że urządzenie oczekuje zakończenia poprzedniego transferu; w takim przypadku rozłącz i połącz ponownie.
-- Funkcję nagrywania offline w pasku należy mieć wcześniej włączoną; aplikacja nie zmienia ustawień urządzenia.
+1. Install the signed APK from Releases. Android may ask for permission to install apps from that source.
+2. Enable Bluetooth. Close OnelapFit and disconnect nRF Connect.
+3. In H613 Sync, open **Device → Scan for devices → H613 → Connect**. Grant Nearby devices permission. You can also enter the strap's Bluetooth address manually.
+4. The app enables notifications on CC05/CC06, negotiates the MTU and requests the workout list.
+5. Download a workout. Test a single file before using **Download all** or automatic downloading. Original files are saved locally.
+6. Optionally complete your **Profile**. Select **Export FIT** on a workout, choose an activity type and save the file. Import it into Garmin Connect using its website. Judo is exported as a generic activity with Judo in the filename; you can change the activity type in Garmin Connect.
+7. Use **Open FIT file** to test conversion without connecting the strap.
 
-## Kalorie
-Szacunek całkowitej energii, nie pomiar. Dla dorosłych z zapisanym profilem: wzory Keytela z opcjonalnym VO2max i płynne przejście do spoczynkowego wydatku (Mifflin–St Jeor) przy niskim HR. Pomijane są długie przerwy w próbkach, brakujące dane nie są wymyślane. Tętno maksymalne przechowywane jako dane profilu (nie jest potrzebne we wzorze Keytela). Nie ma gwarancji zgodności z Garmin/OnelapFit ani walidacji modelu dla judo. Brak profilu oznacza pominięcie pola kalorii, nie zero.
+Offline recording must already be enabled on the strap. Disconnect and close H613 Sync before starting an offline workout.
 
-## Kompilacja
-Otwórz katalog w Android Studio (SDK 35, Gradle/AGP 8.7.3; JDK 17+), wybierz Build APK. Alternatywnie użyj build-local.sh: wymaga android.jar API 35, build-tools 35, kompilatora Eclipse ECJ oraz własnego klucza podpisu. Zmienne środowiskowe opisane w skrypcie. Klucza dołączonego APK nie ma w projekcie. APK podpisane lokalnym kluczem deweloperskim; samodzielny build podpisany innym kluczem wymaga odinstalowania wcześniejszej wersji (najpierw wyeksportuj treningi).
+## Features
 
-## Test
-Kompilacja APK wykonana i podpis zweryfikowany; brak fizycznego urządzenia Android w środowisku roboczym. Test JVM tests/ProtocolTest.java sprawdza realny log pakietów, identyczność bajtów, CRC, brak pakietu, stan próbki po eksporcie oraz model kalorii. Do testu potrzebny własny log i oryginał FIT; nie dołączono prywatnych danych.
+- Automatic connection to the last connected strap and automatic downloading of new workouts (both optional).
+- Local workout storage, heart rate chart, minimum/average/maximum heart rate and duration.
+- Duplicate detection, preservation of original FIT files and export status.
+- Battery level when available, configurable default activity type and a copyable Bluetooth log.
+- FIT import and export without an internet connection.
 
-## Zmiany 0.1.1
-Nowa dolna nawigacja w stylu Material 3 bez przycisków systemowych; widoczny stan BLE, pusta lista odróżniona od listy nieodczytanej, diagnostyka kopiowana do schowka. Kolejność na podstawie udanego testu nRF: usługi → notyfikacje CC05/CC06 → MTU → lista, z jednym ponowieniem odczytu. Nie zmieniono formatu transferu ani konwersji FIT.
+## Protocol and data safety
 
-## Zmiany 0.1.2
-Usunięto ręczną edycję HRrest i HRmax w profilu. Min./śr./maks. treningu nadal są liczone z próbek oryginalnego FIT. Nie wykorzystujemy min./maks. jednego treningu jako fizjologicznych HRrest/HRmax. Model niskiej intensywności używa domyślnego progu referencyjnego, bez wymagania podania HRrest. Jeżeli plik wejściowy zawiera prawidłowe session.total_calories, wartość ta jest zachowywana i ma pierwszeństwo przed estymacją. Odczyt progów stref urządzenia nadal niezweryfikowany; nie dodano komend konfiguracyjnych ani zapisu do paska.
+- The app sends file-list and file-read requests and standard BLE operations for notifications, MTU and battery level. It does not configure the strap or delete files.
+- No file completion acknowledgement with an unknown deletion effect is sent.
+- Files are saved only after all packets arrive, the byte count matches and the FIT CRC is valid. Incomplete files are rejected.
+- Multiple files and consecutive transfers still need testing on physical H613 hardware. If a transfer appears to stall, disconnect and reconnect.
+- A list request timeout is not evidence that strap storage is empty.
 
-## Zmiany 0.1.3
-- Automatycznie łączy ostatni znany H613 przy otwarciu aplikacji, jeśli Bluetooth i uprawnienia są dostępne. Nie próbuje ponownie natychmiast po ręcznym rozłączeniu. Osobne wyłączniki automatycznego łączenia i pobierania w zakładce Urządzenie.
-- Po potwierdzeniu listy automatycznie kolejkuje nowe pliki. Identyfikuje je po adresie paska i nazwie zweryfikowanego pliku. W migracji wcześniejsze lokalne pliki pasujące do nazwy wynikającej z daty sesji przypisuje ostatniemu znanemu urządzeniu. Zakłada, że ten sam pasek nie używa ponownie nazwy tego samego pliku. Po pobraniu porównuje SHA-256 daty i pełnego przebiegu tętna, niezależnie od nazwy i podsumowań FIT; nie zapisuje powtórki. Różne treningi o identycznej nazwie zachowuje pod inną nazwą.
-- Po transferze odczytuje standardowy BLE Battery Level, jeśli pasek go udostępnia. Brak wartości oznaczony jako „—”.
-- Domyślna dyscyplina w Profilu, wykres tętna z pełnych próbek, oznaczenie eksportu FIT dopiero po zapisaniu go przez systemowy selektor plików. Nie oznacza importu do Garmin Connect.
-- Kiedy aktywność aplikacji przestaje być widoczna, rozłącza bezczynny pasek (aktywny transfer może się dokończyć, o ile system utrzyma proces). Przed rozpoczęciem nagrywania offline najlepiej nacisnąć Rozłącz i zamknąć aplikację.
-- Nadal nie zmieniamy konfiguracji paska i nie usuwamy jego danych. Testy wielu plików z rzeczywistego paska, baterii i pełnego UI pozostają do wykonania na telefonie.
+## Calories
 
-## Licencja / License
+When the original FIT file contains a valid session calorie value, H613 Sync preserves it. Otherwise, an optional adult profile enables an estimate of total energy expenditure using Keytel equations (with optional VO₂max) and a gradual transition to estimated resting expenditure (Mifflin–St Jeor) at low heart rates.
 
-H613 Sync is distributed under the GNU General Public License, version 3 only
-(SPDX: GPL-3.0-only). See [LICENSE](LICENSE) for the full text.
+Long gaps between samples are excluded. Workout minimum and maximum heart rate are not treated as physiological resting and maximum heart rates. Estimates are not measurements, are not validated for judo, and may differ from Garmin or OnelapFit. Without a valid profile or recorded calories, the calorie field is omitted rather than set to zero.
 
-H613 Sync is an independent, unofficial project. It is not affiliated with,
-endorsed by, or sponsored by Magene, OnelapFit, or Garmin. Product names are
-used to describe compatibility. The application exports local FIT files;
-it does not upload activities directly to Garmin Connect.
+## Building
+
+Open the project in Android Studio with Android SDK 35, Android Gradle Plugin 8.7.3 and JDK 17 or newer. Select Build APK.
+
+Alternatively, run `build-local.sh` with Android API 35's `android.jar`, build-tools 35, Eclipse ECJ and your own signing keystore. The script documents the required environment variables.
+
+GitHub Actions also builds an unsigned release APK on pushes to the main branch and on manual workflow runs. The build artifact includes an aligned APK and the SDK signing tool. Release signing is performed separately with the existing private key; the unsigned APK is not an installable release.
+
+The original release signing key is not included in this repository. An APK signed with a different key cannot update an existing installation. Export and back up your workouts before uninstalling any existing app.
+
+## Testing
+
+The previous v0.1.3 APK was built and its signature verified. The v0.1.4 update has not yet been compiled or tested on a phone.
+
+The JVM test in `tests/ProtocolTest.java` checks transfer packet assembly against an original FIT file, byte equality, CRC rejection, missing-packet rejection, heart rate sample preservation on export, duplicate detection and calorie handling. It requires a matching nRF Connect transfer log and original FIT file; personal test recordings are not included.
+
+## Changelog
+
+### 0.1.4
+
+- English interface, activity labels, Bluetooth status messages, diagnostics and error messages.
+- English documentation. Previously saved Polish activity names are mapped to their English equivalents; stored workouts, profile settings and FIT export behaviour remain unchanged.
+
+### 0.1.3
+
+- Optional auto-connect to the last known H613 and automatic downloading of new files after the list is received.
+- Device/filename associations track downloaded files. Migration matches earlier local files to the last known device by session-derived filename. This assumes the strap does not reuse the same filename for a different recording.
+- SHA-256 fingerprints of timestamps and heart rate samples prevent duplicate local copies. Different workouts with the same filename receive distinct filenames.
+- Battery level, default activity type, heart rate chart and FIT export marker (not a Garmin import marker).
+- The idle strap is disconnected when the app moves to the background; ongoing transfers may finish while the process remains alive.
+- Multiple-file transfers, battery and the complete UI still require physical-device testing.
+
+### 0.1.2
+
+- Removed manual resting and maximum heart rate fields. Workout minimum, average and maximum are calculated from original FIT samples.
+- Preserve recorded session calories instead of estimating them when present.
+- No device configuration or heart rate zone writes.
+
+### 0.1.1
+
+- Material-inspired navigation, visible BLE status, distinct empty and unread lists, and copyable diagnostics.
+- Connection sequence: service discovery, CC05/CC06 notifications, MTU negotiation and file list with one retry. Transfer and FIT conversion unchanged.
+
+## License
+
+H613 Sync is distributed under the GNU General Public License, version 3 only (SPDX: GPL-3.0-only). See [LICENSE](LICENSE).
+
+H613 Sync is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Magene, OnelapFit or Garmin. Product names are used to describe compatibility.
