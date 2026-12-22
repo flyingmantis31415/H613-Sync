@@ -20,6 +20,7 @@ final class Ble {
     BluetoothGatt gatt;BluetoothGattCharacteristic ctrl,data;BluetoothLeScanner scanner;boolean scanning,ready,busy;int mtusize=23;boolean link=false,negotiating=false;int listAttempts=0;boolean batteryReading=false,batteryTried=false;String idleStatus="";
     final int[] settings=new int[StrapSettings.COUNT];
     String firmware="";boolean firmwareTried=false,firmwareReading=false,settingsTried=false;
+    FirmwareIdentity fwIdentity; int fwPage=-1; boolean fwTx,fwRx; java.util.function.Consumer<FirmwareIdentity> fwCallback;
     int configField=-1,configType=StrapSettings.READ,configDesired=-1,configResponse=-1;
     boolean configAll,configTxDone,configReceived;
     Protocol.Transfer transfer;final LinkedHashSet<String> names=new LinkedHashSet<>();int expected;boolean listing;
@@ -34,6 +35,7 @@ final class Ble {
     void deadline(int ms,String s){clearTimeout();timeout=()->fail(s);h.postDelayed(timeout,ms);}
     void clearTimeout(){if(timeout!=null)h.removeCallbacks(timeout);timeout=null;}
     void fail(String msg){
+        if(fwPage>=0){finishFirmwareIdentity(null,msg);return;}
         boolean wasListing=listing,wasConfig=configField>=0;
         if(wasConfig)settings[configField]=-1;
         clearTimeout();if(settle!=null)h.removeCallbacks(settle);
@@ -59,7 +61,7 @@ final class Ble {
             clearTimeout();timeout=()->setupFail("Connection timed out. Wake the strap and try again.");h.postDelayed(timeout,25000);
         }catch(Exception e){fail(e.toString());}
     }
-    void disconnect(){stopScan();clearTimeout();if(settle!=null)h.removeCallbacks(settle);BluetoothGatt old=gatt;gatt=null;try{if(old!=null){old.disconnect();old.close();}}catch(Exception ignored){}ready=false;busy=false;link=false;negotiating=false;batteryReading=false;batteryTried=false;firmwareReading=false;firmwareTried=false;settingsTried=false;firmware="";idleStatus="";Arrays.fill(settings,-1);resetConfig();listener.battery(-1);listing=false;transfer=null;queue.clear();ctrl=null;data=null;mtusize=23;state("Disconnected");}
+    void disconnect(){java.util.function.Consumer<FirmwareIdentity> oldFw=fwCallback;fwCallback=null;fwPage=-1;fwIdentity=null;stopScan();clearTimeout();if(settle!=null)h.removeCallbacks(settle);BluetoothGatt old=gatt;gatt=null;try{if(old!=null){old.disconnect();old.close();}}catch(Exception ignored){}ready=false;busy=false;link=false;negotiating=false;batteryReading=false;batteryTried=false;firmwareReading=false;firmwareTried=false;settingsTried=false;firmware="";idleStatus="";Arrays.fill(settings,-1);resetConfig();listener.battery(-1);listing=false;transfer=null;queue.clear();ctrl=null;data=null;mtusize=23;state("Disconnected");if(oldFw!=null)oldFw.accept(null);}
     boolean isCurrent(BluetoothGatt g){return g==gatt;}
     void scheduleBattery(){
         if(!ready||busy)return;
@@ -112,6 +114,30 @@ final class Ble {
                 finishFirmware(v);
             }
         });
+    }
+    void readFirmwareIdentity(java.util.function.Consumer<FirmwareIdentity> callback){
+        if(!ready||busy||mtusize<42){callback.accept(null);return;}
+        fwIdentity=new FirmwareIdentity();fwPage=0;fwCallback=callback;busy=true;state("Reading firmware device identity…");sendFirmwareIdentity();
+    }
+    void sendFirmwareIdentity(){
+        fwTx=false;fwRx=false;
+        deadline(6000,"Firmware identity response timed out.");
+        write(FirmwareIdentity.read(FirmwareIdentity.PAGES[fwPage]));
+    }
+    void firmwareIdentityProgress(){
+        if(fwPage<0||!fwTx||!fwRx)return;
+        clearTimeout();fwTx=false;fwRx=false;
+        BluetoothGatt current=gatt;int page=fwPage;
+        h.postDelayed(()->{
+            if(!ready||gatt!=current||fwPage!=page)return;
+            if(++fwPage<FirmwareIdentity.PAGES.length)sendFirmwareIdentity();
+            else finishFirmwareIdentity(fwIdentity.complete()&&!fwIdentity.nodeBoot?fwIdentity:null,"Firmware identity read.");
+        },180);
+    }
+    void finishFirmwareIdentity(FirmwareIdentity result,String message){
+        java.util.function.Consumer<FirmwareIdentity> callback=fwCallback;
+        fwCallback=null;fwIdentity=null;fwPage=-1;clearTimeout();busy=false;
+        state(message);if(callback!=null)callback.accept(result);scheduleBattery();
     }
     void resetConfig(){
         configField=-1;configDesired=-1;configAll=false;configTxDone=false;configReceived=false;configResponse=-1;
@@ -167,7 +193,7 @@ final class Ble {
         });}
         @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value,int status){onInfoRead(g,c,value,status);}
         @Override public void onCharacteristicRead(BluetoothGatt g,BluetoothGattCharacteristic c,int status){if(Build.VERSION.SDK_INT<33)onInfoRead(g,c,c.getValue(),status);}
-        @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){h.post(()->{if(isCurrent(g)){trace("TX status="+status);if(status!=0)fail("BLE write error: "+status);else if(configField>=0&&c.getUuid().equals(CTRL)){configTxDone=true;configProgress();}}});}
+        @Override public void onCharacteristicWrite(BluetoothGatt g,BluetoothGattCharacteristic c,int status){h.post(()->{if(isCurrent(g)){trace("TX status="+status);if(status!=0)fail("BLE write error: "+status);else if(fwPage>=0&&c.getUuid().equals(CTRL)){fwTx=true;firmwareIdentityProgress();}else if(configField>=0&&c.getUuid().equals(CTRL)){configTxDone=true;configProgress();}}});}
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c,byte[] value){byte[] copy=value.clone();h.post(()->{if(isCurrent(g))receive(c.getUuid(),copy);});}
         @Override public void onCharacteristicChanged(BluetoothGatt g,BluetoothGattCharacteristic c){if(Build.VERSION.SDK_INT<33){byte[] value=c.getValue();if(value!=null){byte[] copy=value.clone();h.post(()->{if(isCurrent(g))receive(c.getUuid(),copy);});}}}
     };
@@ -191,6 +217,11 @@ final class Ble {
     void next(){if(!ready)return;if(queue.isEmpty()){busy=false;idleStatus="Download complete.";state(idleStatus);scheduleBattery();return;}transfer=new Protocol.Transfer(queue.remove());state("Downloading "+transfer.name+"…");deadline(20000,"No file data received. Reconnect and try again.");write(Protocol.request(transfer.name));}
     void receive(UUID id,byte[] b){
         try{
+            if(id.equals(CTRL)&&fwPage>=0){
+                int page=FirmwareIdentity.PAGES[fwPage];
+                if(fwIdentity.accept(page,b)){fwRx=true;trace("Firmware identity response page "+page+" received.");firmwareIdentityProgress();}
+                return;
+            }
             if(id.equals(CTRL))trace("RX "+hex(b));
             if(id.equals(CTRL)&&configField>=0){
                 int v=StrapSettings.response(b,configType,configField);

@@ -2,7 +2,7 @@
 
 H613 Sync is a native Android app (Android 12+) for downloading offline heart rate recordings directly from the Magene H613 chest strap over Bluetooth LE and exporting them as FIT files.
 
-No OnelapFit account, cloud service, internet permission or bundled third-party libraries are required. The app is written in Java using Android Views. FIT files can be imported manually into Garmin Connect; direct upload is not supported.
+No OneLapFit account or cloud service is required for workout syncing, FIT export or strap settings. The app does not request internet access. There are no bundled third-party libraries. The app is written in Java using Android Views. FIT files can be imported manually into Garmin Connect; direct upload is not supported.
 
 ## Getting started
 
@@ -21,7 +21,7 @@ Enable offline recording under **Device → Strap settings**. Disconnect and clo
 - Automatic connection to the last connected strap and automatic downloading of new workouts (both optional).
 - Local workout storage, heart rate chart, minimum/average/maximum heart rate and duration.
 - Duplicate detection, preservation of original FIT files and export status.
-- Battery and firmware version when available, configurable default activity type and a copyable Bluetooth log.
+- Battery level when available, configurable default activity type and a copyable Bluetooth log.
 - Device settings: offline recording, LED indicator, alert and its threshold, auto-sleep delay; configured HRmax is read-only.
 - FIT import and export without an internet connection.
 
@@ -32,6 +32,12 @@ Enable offline recording under **Device → Strap settings**. Disconnect and clo
 - Files are saved only after all packets arrive, the byte count matches and the FIT CRC is valid. Incomplete files are rejected.
 - Multiple files and consecutive transfers still need testing on physical H613 hardware. If a transfer appears to stall, disconnect and reconnect.
 - A list request timeout is not evidence that strap storage is empty.
+
+## Firmware (development only)
+
+Firmware updates are not available in this release. The experimental OneLapFit login, availability checks and package download code is retained for future development but is not exposed in the app. Neither manifest requests Internet permission. OTA installation has not been verified or implemented. The offline workout and strap settings features remain available.
+
+For future development, the firmware update card can be restored in `MainActivity.devicePage()` and Internet permission in both Android manifests, once the full update procedure has been verified. See [onelap-fit-export](https://github.com/just-nobody/onelap-fit-export) (MIT; notice in `licenses/`) for the interoperability reference. No credentials or firmware packages are included.
 
 ## Calories
 
@@ -53,11 +59,20 @@ The original release signing key is not included in this repository. An APK sign
 
 The v0.1.4 APK was built and signature-verified. On firmware 0.104, the six settings reads and the LED on/off write/read-back sequence were verified in nRF Connect. The new APK and other settings writes still require physical-device testing. Storage capacity did not return usable data and is not included.
 
+The JVM tests in `tests/FirmwareIdentityTest.java` and `tests/FirmwareApiTest.java` validate the identity parser and read-only requests, firmware eligibility and rejection of restricted/older releases, HTTPS-only URLs and checksum metadata (the API test uses org.json on the JVM). They do not authenticate or contact the server.
+
 The JVM test in `tests/StrapSettingsTest.java` checks the six observed reads, LED write and verification responses, little-endian sleep encoding, and invalid packets.
 
 The JVM test in `tests/ProtocolTest.java` checks transfer packet assembly against an original FIT file, byte equality, CRC rejection, missing-packet rejection, heart rate sample preservation on export, duplicate detection and calorie handling. It requires a matching nRF Connect transfer log and original FIT file; personal test recordings are not included.
 
 ## Changelog
+
+### 0.1.6
+
+- Refined Android UI with consistent spacing, typography, button sizing and grouped settings.
+- Persistent navigation and per-tab scroll position with section-based restoration after BLE updates; workout-list responses no longer change the active tab.
+- Experimental firmware update module disabled; its source is retained for future development. Internet permission removed.
+- Existing offline functions are unchanged.
 
 ### 0.1.5
 
