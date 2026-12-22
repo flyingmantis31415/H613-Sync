@@ -4,6 +4,7 @@ import java.security.MessageDigest;
 import java.util.*;
 
 final class SyncIndex {
+    static final String DELETED="!deleted";
     static String fingerprint(Fit.Workout w){
         try {
             MessageDigest md=MessageDigest.getInstance("SHA-256");

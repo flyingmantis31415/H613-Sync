@@ -10,23 +10,24 @@ No OnelapFit account, cloud service, internet permission or bundled third-party 
 2. Enable Bluetooth. Close OnelapFit and disconnect nRF Connect.
 3. In H613 Sync, open **Device → Scan for devices → H613 → Connect**. Grant Nearby devices permission. You can also enter the strap's Bluetooth address manually.
 4. The app enables notifications on CC05/CC06, negotiates the MTU and requests the workout list.
-5. Download a workout. Test a single file before using **Download all** or automatic downloading. Original files are saved locally.
+5. Download a workout. Test a single file before using **Download all** or automatic downloading. Original files are saved locally. Use **Delete from phone** to remove a saved workout from the app. A deleted workout is excluded from automatic downloading, but can be downloaded again manually while it remains on the strap.
 6. Optionally complete your **Profile**. Select **Export FIT** on a workout, choose an activity type and save the file. Import it into Garmin Connect using its website. Judo is exported as a generic activity with Judo in the filename; you can change the activity type in Garmin Connect.
 7. Use **Open FIT file** to test conversion without connecting the strap.
 
-Offline recording must already be enabled on the strap. Disconnect and close H613 Sync before starting an offline workout.
+Enable offline recording under **Device → Strap settings**. Disconnect and close H613 Sync before starting an offline workout.
 
 ## Features
 
 - Automatic connection to the last connected strap and automatic downloading of new workouts (both optional).
 - Local workout storage, heart rate chart, minimum/average/maximum heart rate and duration.
 - Duplicate detection, preservation of original FIT files and export status.
-- Battery level when available, configurable default activity type and a copyable Bluetooth log.
+- Battery and firmware version when available, configurable default activity type and a copyable Bluetooth log.
+- Device settings: offline recording, LED indicator, alert and its threshold, auto-sleep delay; configured HRmax is read-only.
 - FIT import and export without an internet connection.
 
 ## Protocol and data safety
 
-- The app sends file-list and file-read requests and standard BLE operations for notifications, MTU and battery level. It does not configure the strap or delete files.
+- The app sends file-list and file-read requests and standard BLE operations for notifications, MTU and device information. Strap settings are read automatically when idle; writes are sent only on explicit user action and verified by reading the value back. It does not delete files from the strap.
 - No file completion acknowledgement with an unknown deletion effect is sent.
 - Files are saved only after all packets arrive, the byte count matches and the FIT CRC is valid. Incomplete files are rejected.
 - Multiple files and consecutive transfers still need testing on physical H613 hardware. If a transfer appears to stall, disconnect and reconnect.
@@ -50,11 +51,19 @@ The original release signing key is not included in this repository. An APK sign
 
 ## Testing
 
-The previous v0.1.3 APK was built and its signature verified. The v0.1.4 update has not yet been compiled or tested on a phone.
+The v0.1.4 APK was built and signature-verified. On firmware 0.104, the six settings reads and the LED on/off write/read-back sequence were verified in nRF Connect. The new APK and other settings writes still require physical-device testing. Storage capacity did not return usable data and is not included.
+
+The JVM test in `tests/StrapSettingsTest.java` checks the six observed reads, LED write and verification responses, little-endian sleep encoding, and invalid packets.
 
 The JVM test in `tests/ProtocolTest.java` checks transfer packet assembly against an original FIT file, byte equality, CRC rejection, missing-packet rejection, heart rate sample preservation on export, duplicate detection and calorie handling. It requires a matching nRF Connect transfer log and original FIT file; personal test recordings are not included.
 
 ## Changelog
+
+### 0.1.5
+
+- Device settings with automatic read, user-initiated writes and read-back verification.
+- Firmware version in Device settings.
+- Delete local workouts with confirmation; auto-download skips removed files, manual re-download remains possible.
 
 ### 0.1.4
 

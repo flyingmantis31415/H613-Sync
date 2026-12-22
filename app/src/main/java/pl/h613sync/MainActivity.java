@@ -57,7 +57,10 @@ public final class MainActivity extends Activity implements Ble.Listener {
         return index>=0?SPORTS[index]:(Arrays.asList(SPORTS).contains(value)?value:SPORTS[0]);
     }
     boolean alreadyFetched(String name){if(activeAddress.isEmpty())return false;String key=prefs.getString(SyncIndex.association(activeAddress,name),"");return local.containsKey(key);}
-    ArrayList<String> remaining(){ArrayList<String> remain=new ArrayList<>();for(String n:remote)if(!alreadyFetched(n))remain.add(n);return remain;}
+    boolean deletedLocally(String name){
+        return !activeAddress.isEmpty()&&SyncIndex.DELETED.equals(prefs.getString(SyncIndex.association(activeAddress,name),""));
+    }
+    ArrayList<String> remaining(){ArrayList<String> remain=new ArrayList<>();for(String n:remote)if(!alreadyFetched(n)&&!deletedLocally(n))remain.add(n);return remain;}
     void migrateSyncIndex(){if(prefs.getBoolean("sync_index_v1",false))return;String last=prefs.getString("last_address","");android.content.SharedPreferences.Editor e=prefs.edit();if(!last.isEmpty())for(Map.Entry<String,Fit.Workout> w:local.entrySet())if(SyncIndex.legacyDeviceName(w.getKey(),w.getValue()))e.putString(SyncIndex.association(last,w.getKey()),w.getKey());e.putBoolean("sync_index_v1",true).apply();}
     int dp(float x){return (int)(getResources().getDisplayMetrics().density*x+.5f);}
     LinearLayout vertical(){LinearLayout l=new LinearLayout(this);l.setOrientation(LinearLayout.VERTICAL);return l;}
@@ -106,7 +109,7 @@ public final class MainActivity extends Activity implements Ble.Listener {
         LinearLayout c=card(body);c.addView(label("Strap storage",18,INK,true));
         c.addView(label(!ready?"Connect the H613 to download workouts":!listKnown?(busy?"Waiting for the workout list…":"Workout list not retrieved yet"):remote.isEmpty()?"No files reported by the strap.":remote.size()+" on strap • "+remaining().size()+" new",14,SECOND,false));
         actions=vertical();c.addView(actions);updateActions();
-        if(ready&&listKnown&&!remote.isEmpty()){for(String n:remote){if(alreadyFetched(n))continue;LinearLayout r=card(body);r.addView(label(n,16,INK,true));r.addView(label("On strap • ready to download",13,SECOND,false));Button b=btn("Download",true,()->ble.download(Collections.singleton(n)));b.setEnabled(ready&&!busy);r.addView(b);}}
+        if(ready&&listKnown&&!remote.isEmpty()){for(String n:remote){if(alreadyFetched(n))continue;LinearLayout r=card(body);r.addView(label(n,16,INK,true));boolean deleted=deletedLocally(n);r.addView(label(deleted?"On strap • removed from phone":"On strap • ready to download",13,SECOND,false));Button b=btn(deleted?"Download again":"Download",true,()->ble.download(Collections.singleton(n)));b.setEnabled(ready&&!busy);r.addView(b);}}
         header("Saved workouts");workoutsList=vertical();body.addView(workoutsList);drawLocal();
         addBtn(body,"Open FIT file",false,this::openFit);
     }
@@ -124,7 +127,38 @@ public final class MainActivity extends Activity implements Ble.Listener {
             addBtn(c,"Heart rate chart",false,()->showChart(w));
             addBtn(c,"Export FIT",true,()->exportDialog(key,w));
             addBtn(c,"Save original",false,()->{try{save(Files.readAllBytes(new File(rawDir(),key).toPath()),key);}catch(Exception ex){toast(ex.getMessage());}});
+            Button remove=btn("Delete from phone",false,()->confirmDeleteWorkout(key,w));
+            if(!busy)remove.setTextColor(0xffa12622);
+            remove.setEnabled(!busy);
+            LinearLayout.LayoutParams removeParams=new LinearLayout.LayoutParams(-1,dp(48));
+            removeParams.topMargin=dp(8);c.addView(remove,removeParams);
         }
+    }
+    void confirmDeleteWorkout(String key,Fit.Workout w){
+        if(busy||!local.containsKey(key))return;
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Delete workout?")
+            .setMessage(timeFmt.format(w.instant())+"\n\nThis removes the copy from this app. The strap and any exported FIT files are not changed. You can manually download it again if it is still on the strap.")
+            .setNegativeButton("Cancel",null)
+            .setPositiveButton("Delete",(d,v)->deleteWorkout(key)).create();
+        dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(0xffa12622);
+    }
+    void deleteWorkout(String key){
+        if(busy||!local.containsKey(key)||!Protocol.safeName(key))return;
+        try{
+            Files.deleteIfExists(new File(rawDir(),key).toPath());
+            local.remove(key);
+            fingerprints.entrySet().removeIf(x->key.equals(x.getValue()));
+            // Keep a per-strap marker so auto-sync does not immediately restore a deleted file.
+            android.content.SharedPreferences.Editor e=prefs.edit();
+            for(Map.Entry<String,?> entry:prefs.getAll().entrySet()){
+                if(entry.getKey().startsWith("synced_")&&key.equals(entry.getValue()))
+                    e.putString(entry.getKey(),SyncIndex.DELETED);
+            }
+            e.remove("sport_"+key).remove("exported_"+key).apply();
+            trace("Deleted local workout: "+key);
+            toast("Workout deleted from phone");
+            if(page==0)render();
+        }catch(IOException ex){toast("Could not delete: "+ex.getMessage());}
     }
     void metric(LinearLayout row,String name,String value,String unit){LinearLayout v=vertical();v.addView(label(name,11,SECOND,true));v.addView(label(value,25,INK,true));v.addView(label(unit,11,SECOND,false));row.addView(v,new LinearLayout.LayoutParams(0,-2,1));}
     static String duration(long sec){return String.format(Locale.ROOT,"%02d:%02d:%02d",sec/3600,(sec/60)%60,sec%60);}
@@ -142,17 +176,74 @@ public final class MainActivity extends Activity implements Ble.Listener {
         }
         if(!ready&&!busy){header("Discovered devices");deviceList=vertical();body.addView(deviceList);drawDevices();}
         else deviceList=null;
+        if(ready){
+            header("Strap settings");LinearLayout settingsCard=card(body);
+            settingSwitch(settingsCard,"Offline recording",StrapSettings.OFFLINE);
+            settingSwitch(settingsCard,"Heart rate zone indicator",StrapSettings.LED);
+            settingSwitch(settingsCard,"Heart rate alert",StrapSettings.ALERT);
+            settingValue(settingsCard,"Alert threshold",StrapSettings.ALERT_BPM,"bpm",true);
+            settingValue(settingsCard,"Maximum heart rate",StrapSettings.MAX_HR,"bpm",false);
+            settingValue(settingsCard,"Auto-sleep delay",StrapSettings.SLEEP,"min",true);
+            gap(settingsCard,8);
+            settingsCard.addView(label("Firmware: "+(ble.firmware.isEmpty()?"Unavailable":ble.firmware),14,SECOND,false));
+            Button refreshSettings=btn("Refresh settings",false,()->ble.readSettings());refreshSettings.setEnabled(!busy);
+            LinearLayout.LayoutParams settingsParams=new LinearLayout.LayoutParams(-1,dp(48));settingsParams.topMargin=dp(12);settingsCard.addView(refreshSettings,settingsParams);
+        }
         header("Sync");LinearLayout sync=card(body);
         Switch connectSwitch=new Switch(this);connectSwitch.setText("Auto-connect");connectSwitch.setTextColor(INK);connectSwitch.setChecked(autoConnect());connectSwitch.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("auto_connect",on).apply());sync.addView(connectSwitch);
         Switch downloadSwitch=new Switch(this);downloadSwitch.setText("Auto-download new workouts");downloadSwitch.setTextColor(INK);downloadSwitch.setChecked(autoDownload());downloadSwitch.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_download",on).apply();if(on&&ready&&!busy&&listKnown)ble.download(remaining());});sync.addView(downloadSwitch);
         gap(sync,8);sync.addView(label("The app disconnects the strap when it moves to the background, unless a transfer is in progress.",12,SECOND,false));
         header("Diagnostics");LinearLayout log=card(body);log.addView(label("Bluetooth log",17,INK,true));log.addView(label("Commands, responses and connection events.",13,SECOND,false));addBtn(log,"View log",false,this::showLog);addBtn(log,"Copy log",false,this::copyLog);
     }
+    void settingSwitch(LinearLayout card,String name,int field){
+        int value=ble.settings[field];
+        if(value<0){gap(card,12);card.addView(label(name+": Unavailable",15,SECOND,false));return;}
+        Switch control=new Switch(this);control.setText(name);control.setTextColor(INK);
+        control.setMinHeight(dp(48));control.setChecked(value==1);control.setEnabled(!busy);
+        control.setOnCheckedChangeListener((v,on)->{
+            if(!ready||busy)return;
+            if(field==StrapSettings.OFFLINE&&!on){
+                new AlertDialog.Builder(this).setTitle("Disable offline recording?")
+                    .setMessage("New activities will not be recorded when the strap is offline.")
+                    .setNegativeButton("Cancel",(d,w)->render())
+                    .setOnCancelListener(d->render())
+                    .setPositiveButton("Disable",(d,w)->ble.setSetting(field,0)).show();
+            }else ble.setSetting(field,on?1:0);
+        });
+        card.addView(control);
+    }
+    void settingValue(LinearLayout card,String name,int field,String unit,boolean editable){
+        int value=ble.settings[field];
+        LinearLayout row=horizontal();row.setMinimumHeight(dp(48));
+        TextView title=label(name,15,INK,false);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        String text=value<0?"Unavailable":(field==StrapSettings.SLEEP?value/60:value)+" "+unit;
+        if(editable&&value>=0){
+            Button change=btn(text,false,()->editSetting(name,field,unit));change.setEnabled(!busy);row.addView(change,new LinearLayout.LayoutParams(-2,dp(48)));
+        }else row.addView(label(text,14,SECOND,false));
+        card.addView(row);
+    }
+    void editSetting(String name,int field,String unit){
+        if(!ready||busy||ble.settings[field]<0)return;
+        boolean sleep=field==StrapSettings.SLEEP;EditText input=new EditText(this);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);input.setSingleLine(true);input.setText(String.valueOf(sleep?ble.settings[field]/60:ble.settings[field]));
+        LinearLayout content=vertical();pad(content,16);content.addView(label(sleep?"1–255 minutes":"65–220 bpm",14,SECOND,false));content.addView(input);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(name+" ("+unit+")").setView(content)
+            .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create();
+        dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            try{
+                int value=Integer.parseInt(input.getText().toString().trim());
+                if(sleep&&(value<1||value>255))throw new IllegalArgumentException();if(sleep)value*=60;
+                if(!StrapSettings.valid(field,value))throw new IllegalArgumentException();
+                if(!ready||busy){dialog.dismiss();return;}
+                dialog.dismiss();ble.setSetting(field,value);
+            }catch(IllegalArgumentException ex){input.setError("Enter a value in the displayed range.");}
+        });
+    }
     void drawDevices(){if(deviceList==null||page!=1)return;deviceList.removeAllViews();if(devices.isEmpty()){deviceList.addView(label("No strap found yet.",14,SECOND,false));gap(deviceList,12);}for(Map.Entry<String,String> e:devices.entrySet()){
         String a=e.getKey();LinearLayout c=card(deviceList);LinearLayout r=horizontal();LinearLayout name=vertical();name.addView(label(e.getValue(),17,INK,true));name.addView(label(a,13,SECOND,false));r.addView(name,new LinearLayout.LayoutParams(0,-2,1));Button connect=btn("Connect",true,()->connect(a));r.addView(connect,new LinearLayout.LayoutParams(dp(100),dp(48)));c.addView(r);
     }}
     @Override public void trace(String line){if(traces.size()>=350)traces.removeFirst();traces.addLast(java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss.SSS"))+"  "+line);}
-    String logText(){return "H613 Sync 0.1.4 • Android "+Build.VERSION.RELEASE+"\n"+String.join("\n",traces);}
+    String logText(){return "H613 Sync 0.1.5 • Android "+Build.VERSION.RELEASE+"\n"+String.join("\n",traces);}
     void copyLog(){android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);c.setPrimaryClip(ClipData.newPlainText("H613 Sync BLE",logText()));toast("Log copied");}
     void showLog(){ScrollView sc=new ScrollView(this);TextView t=label(logText(),12,INK,false);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);pad(t,16);sc.addView(t);new AlertDialog.Builder(this).setTitle("Bluetooth log").setView(sc).setNegativeButton("Close",null).setPositiveButton("Copy",(d,w)->copyLog()).show();}
     boolean permission(){if(checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED)return true;requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT},PERM);return false;}
