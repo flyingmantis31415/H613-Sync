@@ -267,7 +267,7 @@ public final class MainActivity extends Activity implements Ble.Listener {
             metric(row,"BATTERY",batteryLevel>=0?batteryLevel+"%":"—","charge");
             metric(row,"WORKOUTS",listKnown?String.valueOf(remote.size()):"—","on strap");
             c.addView(row);gap(c,8);
-            c.addView(label("Bluetooth MTU "+ble.mtusize,12,SECOND,false));gap(c,4);
+            c.addView(label("Firmware: "+ble.firmware,12,SECOND,false));gap(c,4);
             Button refresh=btn("Refresh workouts",true,()->ble.readList());refresh.setEnabled(!busy);
             addAction(c,refresh);addBtn(c,"Disconnect",false,this::disconnectManually);
         }else if(busy){ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);c.addView(progress,new LinearLayout.LayoutParams(-1,dp(8)));addBtn(c,"Cancel connection",false,this::disconnectManually);}

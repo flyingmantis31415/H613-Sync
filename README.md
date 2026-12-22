@@ -21,7 +21,7 @@ Enable offline recording under **Device → Strap settings**. Disconnect and clo
 - Automatic connection to the last connected strap and automatic downloading of new workouts (both optional).
 - Local workout storage, heart rate chart, minimum/average/maximum heart rate and duration.
 - Duplicate detection, preservation of original FIT files and export status.
-- Battery level when available, configurable default activity type and a copyable Bluetooth log.
+- Battery level and installed firmware version when available, configurable default activity type and a copyable Bluetooth log.
 - Device settings: offline recording, LED indicator, alert and its threshold, auto-sleep delay; configured HRmax is read-only.
 - FIT import and export without an internet connection.
 
@@ -63,7 +63,7 @@ The JVM test in `tests/ProtocolTest.java` checks transfer packet assembly agains
 
 - Refined Android UI with consistent spacing, typography, button sizing and grouped settings.
 - Persistent navigation and per-tab scroll position with section-based restoration after BLE updates; workout-list responses no longer change the active tab.
-- Simplified Device page; the firmware version is no longer displayed.
+- Simplified Device page; Bluetooth MTU is shown only in diagnostics.
 
 ### 0.1.5
 

@@ -30,8 +30,8 @@ final class Ble {
     void state(String s){trace(s);listener.status(s,ready,busy);}
     static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte x:b)s.append(String.format(Locale.ROOT,"%02X ",x&255));return s.toString().trim();}
     void setupFail(String reason){disconnect();state(reason);}
-    void prepared(){negotiating=false;clearTimeout();ready=true;busy=false;state("Connected to H613 • MTU "+mtusize);h.postDelayed(()->{if(ready&&!busy)readList();},600);}
-    void negotiate(){negotiating=true;state("Negotiating MTU…");try{if(!gatt.requestMtu(247)){state("MTU negotiation failed; attempting to read the workout list.");prepared();return;}}catch(Exception e){trace(e.toString());prepared();return;}clearTimeout();timeout=()->{if(negotiating){state("No MTU response; attempting to read the workout list.");prepared();}};h.postDelayed(timeout,4500);}
+    void prepared(){negotiating=false;clearTimeout();ready=true;busy=false;state("Connected to H613");h.postDelayed(()->{if(ready&&!busy)readList();},600);}
+    void negotiate(){negotiating=true;state("Connecting…");try{if(!gatt.requestMtu(247)){trace("MTU negotiation failed; attempting to read the workout list.");prepared();return;}}catch(Exception e){trace(e.toString());prepared();return;}clearTimeout();timeout=()->{if(negotiating){trace("No MTU response; attempting to read the workout list.");prepared();}};h.postDelayed(timeout,4500);}
     void deadline(int ms,String s){clearTimeout();timeout=()->fail(s);h.postDelayed(timeout,ms);}
     void clearTimeout(){if(timeout!=null)h.removeCallbacks(timeout);timeout=null;}
     void fail(String msg){
