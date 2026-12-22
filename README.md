@@ -33,12 +33,6 @@ Enable offline recording under **Device → Strap settings**. Disconnect and clo
 - Multiple files and consecutive transfers still need testing on physical H613 hardware. If a transfer appears to stall, disconnect and reconnect.
 - A list request timeout is not evidence that strap storage is empty.
 
-## Firmware (development only)
-
-Firmware updates are not available in this release. The experimental OneLapFit login, availability checks and package download code is retained for future development but is not exposed in the app. Neither manifest requests Internet permission. OTA installation has not been verified or implemented. The offline workout and strap settings features remain available.
-
-For future development, the firmware update card can be restored in `MainActivity.devicePage()` and Internet permission in both Android manifests, once the full update procedure has been verified. See [onelap-fit-export](https://github.com/just-nobody/onelap-fit-export) (MIT; notice in `licenses/`) for the interoperability reference. No credentials or firmware packages are included.
-
 ## Calories
 
 When the original FIT file contains a valid session calorie value, H613 Sync preserves it. Otherwise, an optional adult profile enables an estimate of total energy expenditure using Keytel equations (with optional VO₂max) and a gradual transition to estimated resting expenditure (Mifflin–St Jeor) at low heart rates.
@@ -59,8 +53,6 @@ The original release signing key is not included in this repository. An APK sign
 
 The v0.1.4 APK was built and signature-verified. On firmware 0.104, the six settings reads and the LED on/off write/read-back sequence were verified in nRF Connect. The new APK and other settings writes still require physical-device testing. Storage capacity did not return usable data and is not included.
 
-The JVM tests in `tests/FirmwareIdentityTest.java` and `tests/FirmwareApiTest.java` validate the identity parser and read-only requests, firmware eligibility and rejection of restricted/older releases, HTTPS-only URLs and checksum metadata (the API test uses org.json on the JVM). They do not authenticate or contact the server.
-
 The JVM test in `tests/StrapSettingsTest.java` checks the six observed reads, LED write and verification responses, little-endian sleep encoding, and invalid packets.
 
 The JVM test in `tests/ProtocolTest.java` checks transfer packet assembly against an original FIT file, byte equality, CRC rejection, missing-packet rejection, heart rate sample preservation on export, duplicate detection and calorie handling. It requires a matching nRF Connect transfer log and original FIT file; personal test recordings are not included.
@@ -71,8 +63,7 @@ The JVM test in `tests/ProtocolTest.java` checks transfer packet assembly agains
 
 - Refined Android UI with consistent spacing, typography, button sizing and grouped settings.
 - Persistent navigation and per-tab scroll position with section-based restoration after BLE updates; workout-list responses no longer change the active tab.
-- Experimental firmware update module disabled; its source is retained for future development. Internet permission removed.
-- Existing offline functions are unchanged.
+- Simplified Device page; the firmware version is no longer displayed.
 
 ### 0.1.5
 
@@ -107,6 +98,6 @@ The JVM test in `tests/ProtocolTest.java` checks transfer packet assembly agains
 
 ## License
 
-H613 Sync is distributed under the GNU General Public License, version 3 only (SPDX: GPL-3.0-only). See [LICENSE](LICENSE).
+H613 Sync is distributed under the GNU General Public License, version 3 only (SPDX: GPL-3.0-only). See [LICENSE](LICENSE). Third-party attribution is retained in [licenses/](licenses/).
 
 H613 Sync is an independent, unofficial project. It is not affiliated with, endorsed by, or sponsored by Magene, OnelapFit or Garmin. Product names are used to describe compatibility.
