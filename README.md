@@ -59,6 +59,16 @@ The JVM test in `tests/ProtocolTest.java` checks transfer packet assembly agains
 
 ## Changelog
 
+### 0.1.7
+
+- Fixed screen flickering during connection and automatic synchronization in Device and Workouts.
+- Battery, firmware, workout count and strap settings update in place.
+- Bluetooth actions stay disabled until initial synchronization completes; switches display verified values.
+- Saved workouts and discovered devices update individually rather than rebuilding the whole list.
+- Scroll position follows the visible workout even when new items are added.
+- Device sections remain in place when scanning, connecting, synchronizing or disconnecting. Controls change state rather than appearing and disappearing.
+- Consistent discovery rows, reserved progress space and persistent workout actions reduce layout shifts; lists still grow naturally with real results.
+
 ### 0.1.6
 
 - Refined Android UI with consistent spacing, typography, button sizing and grouped settings.

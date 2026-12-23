@@ -32,6 +32,26 @@ public final class MainActivity extends Activity implements Ble.Listener {
     final LinkedHashMap<String,Fit.Workout> local=new LinkedHashMap<>();
     Ble ble; TextView statusView; LinearLayout root,body,tabs,deviceList,workoutsList,actions;
     ScrollView scroll;
+    // Keep Device controls alive while BLE operations update their values.
+    TextView deviceBattery,deviceWorkouts,deviceFirmware,deviceAddress,deviceSettingsStatus;
+    Button deviceRefresh,deviceRefreshSettings,deviceConnection,deviceScan,deviceEnterAddress;
+    ProgressBar deviceProgress;
+    final TextView[] deviceSettingStates=new TextView[StrapSettings.COUNT];
+    final TextView[] deviceSettings=new TextView[StrapSettings.COUNT];
+    final String[] deviceSettingNames=new String[StrapSettings.COUNT];
+    final String[] deviceSettingUnits=new String[StrapSettings.COUNT];
+    boolean updatingDeviceSettings;
+    TextView storageSummary;
+    LinearLayout remoteList;
+    Button workoutRefresh,workoutDownloadAll;
+    final Map<String,LinearLayout> remoteCards=new LinkedHashMap<>(),localCards=new LinkedHashMap<>(),discoveredCards=new LinkedHashMap<>();
+    final Map<String,Button> remoteButtons=new HashMap<>(),localDeleteButtons=new HashMap<>();
+    final Map<String,String> localCardSignatures=new HashMap<>(),remoteCardSignatures=new HashMap<>();
+    final Map<String,TextView> discoveredNames=new HashMap<>();
+    final Map<String,Button> discoveredButtons=new HashMap<>();
+    TextView discoveryTitle,discoverySubtitle;
+    View emptyLocal,emptyDiscovered;
+    int badgeStyle=-1;
     int renderedPage=-1,renderGeneration;
     final ScrollPosition[] pageScroll=new ScrollPosition[3];
     ScrollPosition pendingRestore;
@@ -124,8 +144,8 @@ public final class MainActivity extends Activity implements Ble.Listener {
     void header(String text){
         TextView t=label(text,16,INK,true);t.setPadding(dp(4),dp(6),0,dp(10));anchor(t,text);body.addView(t);
     }
-    String badgeText(){return ready?"Connected":busy?(ble!=null&&ble.link?"Setting up…":"Connecting…"):"Disconnected";}
-    void updateBadge(){if(badge!=null){badge.setText(badgeText());badge.setTextColor(ready?0xff075b34:busy?0xff795500:SECOND);badge.setBackground(bg(ready?0xffd8f3e2:busy?0xffffedc5:0xffe6ebeb,20));}}
+    String badgeText(){return ready?"Connected":busy?(ble!=null&&ble.link?"Setting up…":"Connecting…"):ble!=null&&ble.scanning?"Scanning…":"Disconnected";}
+    void updateBadge(){if(badge!=null){setDeviceText(badge,badgeText());int style=ready?2:busy||(ble!=null&&ble.scanning)?1:0;if(style!=badgeStyle){badgeStyle=style;badge.setTextColor(style==2?0xff075b34:style==1?0xff795500:SECOND);badge.setBackground(bg(style==2?0xffd8f3e2:style==1?0xffffedc5:0xffe6ebeb,20));}}}
     class NavIcon extends View {
         final int type,color;final Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
         NavIcon(int type,int color){super(MainActivity.this);this.type=type;this.color=color;}
@@ -138,10 +158,10 @@ public final class MainActivity extends Activity implements Ble.Listener {
         root=vertical();root.setBackgroundColor(BG);setContentView(root);
         LinearLayout top=vertical();top.setPadding(dp(20),dp(16),dp(20),dp(12));
         LinearLayout heading=horizontal();TextView name=label("H613 Sync",24,INK,true);heading.addView(name,new LinearLayout.LayoutParams(0,-2,1));
-        badge=label("",12,SECOND,true);badge.setPadding(dp(12),dp(8),dp(12),dp(8));heading.addView(badge);top.addView(heading);
+        badge=label("",12,SECOND,true);badge.setPadding(dp(12),dp(8),dp(12),dp(8));badge.setGravity(Gravity.CENTER);reserveWidth(badge,"Disconnected","Connecting…","Setting up…","Scanning…","Connected");heading.addView(badge);top.addView(heading);
         statusView=label(status,13,SECOND,false);statusView.setPadding(0,dp(8),0,0);
         // Keep the header height constant as BLE events change. The full message remains in diagnostics.
-        statusView.setMinLines(2);statusView.setMaxLines(2);statusView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        reserveStatusLines(statusView);
         top.addView(statusView);root.addView(top);
         scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.setClipToPadding(false);
         scroll.setVerticalScrollBarEnabled(false);
@@ -165,12 +185,24 @@ public final class MainActivity extends Activity implements Ble.Listener {
             item.setMinimumHeight(dp(60));tabs.addView(item,new LinearLayout.LayoutParams(0,-2,1));
         }
     }
+    void collectAnchors(ViewGroup parent,int base,Map<String,Integer> positions){
+        for(int i=0;i<parent.getChildCount();i++){
+            View child=parent.getChildAt(i);
+            if(child.getVisibility()==View.GONE)continue;
+            int y=base+child.getTop();
+            Object tag=child.getTag();
+            if(tag instanceof String&&((String)tag).startsWith("section:"))positions.put((String)tag,y);
+            if(child instanceof LinearLayout)collectAnchors((LinearLayout)child,y,positions);
+        }
+    }
     ScrollPosition captureScroll(){
         if(pendingRestore!=null)return pendingRestore;
-        int y=scroll.getScrollY();String key=null;int offset=0;
-        for(int i=0;i<body.getChildCount();i++){
-            View child=body.getChildAt(i);Object tag=child.getTag();
-            if(tag instanceof String&&((String)tag).startsWith("section:")&&child.getTop()<=y){key=(String)tag;offset=y-child.getTop();}
+        int y=scroll.getScrollY();String key=null;int offset=0,nearest=-1;
+        Map<String,Integer> positions=new LinkedHashMap<>();
+        collectAnchors(body,0,positions);
+        for(Map.Entry<String,Integer> e:positions.entrySet()){
+            int top=e.getValue();
+            if(top<=y&&top>=nearest){key=e.getKey();nearest=top;offset=y-top;}
         }
         return new ScrollPosition(key,offset,y);
     }
@@ -183,9 +215,10 @@ public final class MainActivity extends Activity implements Ble.Listener {
                 if(scroll.getViewTreeObserver().isAlive())scroll.getViewTreeObserver().removeOnPreDrawListener(this);
                 if(generation!=renderGeneration)return true;
                 int y=pos.y;
-                if(pos.anchor!=null)for(int i=0;i<body.getChildCount();i++){
-                    View child=body.getChildAt(i);
-                    if(pos.anchor.equals(child.getTag())){y=child.getTop()+pos.offset;break;}
+                if(pos.anchor!=null){
+                    Map<String,Integer> positions=new LinkedHashMap<>();
+                    collectAnchors(body,0,positions);
+                    Integer top=positions.get(pos.anchor);if(top!=null)y=top+pos.offset;
                 }
                 scroll.scrollTo(0,Math.max(0,y));pendingRestore=null;return true;
             }
@@ -199,6 +232,11 @@ public final class MainActivity extends Activity implements Ble.Listener {
         if(pageChanged){renderedPage=page;updateNav();}
         // Keep the same ScrollView and navigation shell for all state changes.
         deviceList=null;workoutsList=null;actions=null;fwInstalledView=null;
+        deviceBattery=null;deviceWorkouts=null;deviceFirmware=null;deviceAddress=null;deviceSettingsStatus=null;
+        deviceRefresh=null;deviceRefreshSettings=null;deviceConnection=null;deviceScan=null;deviceEnterAddress=null;deviceProgress=null;Arrays.fill(deviceSettings,null);Arrays.fill(deviceSettingStates,null);
+        storageSummary=null;remoteList=null;workoutRefresh=null;workoutDownloadAll=null;
+        remoteCards.clear();remoteButtons.clear();remoteCardSignatures.clear();localCards.clear();localDeleteButtons.clear();localCardSignatures.clear();
+        discoveredCards.clear();discoveredNames.clear();discoveredButtons.clear();discoveryTitle=null;discoverySubtitle=null;emptyLocal=null;emptyDiscovered=null;
         body.removeAllViews();body.requestFocus();
         updateBadge();statusView.setText(status);
         if(page==0)training();else if(page==1)devicePage();else profilePage();
@@ -206,33 +244,104 @@ public final class MainActivity extends Activity implements Ble.Listener {
     }
     void training(){
         LinearLayout c=card(body);anchor(c,"strap-storage");c.addView(label("Strap storage",18,INK,true));gap(c,6);
-        c.addView(label(!ready?"Connect the H613 to download workouts":!listKnown?(busy?"Waiting for the workout list…":"Workout list not retrieved yet"):remote.isEmpty()?"No files reported by the strap.":remote.size()+" on strap • "+remaining().size()+" new",14,SECOND,false));
-        actions=vertical();c.addView(actions);updateActions();
-        if(ready&&listKnown&&!remote.isEmpty()){for(String n:remote){if(alreadyFetched(n))continue;LinearLayout r=card(body);r.addView(label(n,16,INK,true));boolean deleted=deletedLocally(n);gap(r,5);r.addView(label(deleted?"On strap • removed from phone":"On strap • ready to download",13,SECOND,false));Button b=btn(deleted?"Download again":"Download",true,()->ble.download(Collections.singleton(n)));b.setEnabled(ready&&!busy);addAction(r,b);}}
+        storageSummary=label("",14,SECOND,false);reserveStatusLines(storageSummary);c.addView(storageSummary);
+        actions=vertical();c.addView(actions);
+        workoutRefresh=btn("Connect strap",true,()->{
+            if(ready){if(deviceActionsAvailable())ble.readList();return;}
+            page=1;render();if(!busy&&!ble.scanning){String last=prefs.getString("last_address","");if(!last.isEmpty())connect(last);else scan();}
+        });addAction(actions,workoutRefresh);
+        workoutDownloadAll=btn("Download all",true,()->{if(deviceActionsAvailable()&&listKnown)ble.download(remaining());});addAction(actions,workoutDownloadAll);
+        remoteList=vertical();body.addView(remoteList);
         header("Saved workouts");workoutsList=vertical();body.addView(workoutsList);drawLocal();
         addBtn(body,"Open FIT file",false,this::openFit);
+        updateTraining();
     }
-    void updateActions(){if(page!=0||actions==null)return;actions.removeAllViews();
-        if(!ready){addBtn(actions,busy?"Check connection":"Connect strap",true,()->{page=1;render();if(!busy){String last=prefs.getString("last_address","");if(!last.isEmpty())connect(last);else scan();}});}
-        else {Button refresh=btn("Refresh list",false,()->ble.readList());refresh.setEnabled(!busy);addAction(actions,refresh);ArrayList<String> remain=remaining();Button all=btn("Download all ("+remain.size()+")",true,()->ble.download(remain));all.setEnabled(!busy&&!remain.isEmpty());addAction(actions,all);}
-    }
-    void drawLocal(){if(workoutsList==null||page!=0)return;workoutsList.removeAllViews();
-        if(local.isEmpty()){LinearLayout c=card(workoutsList);c.addView(label("No workouts downloaded yet.",14,SECOND,false));return;}
-        ArrayList<Map.Entry<String,Fit.Workout>> items=new ArrayList<>(local.entrySet());items.sort((a,b)->Long.compare(b.getValue().start,a.getValue().start));
-        for(Map.Entry<String,Fit.Workout> e:items){String key=e.getKey();Fit.Workout w=e.getValue();LinearLayout c=card(workoutsList);String sport=englishSport(prefs.getString("sport_"+key,defaultSport()));c.addView(label(sport,18,INK,true));gap(c,5);c.addView(label(timeFmt.format(w.instant())+"  •  "+duration(w.duration()),14,SECOND,false));gap(c,12);
-            LinearLayout row=horizontal();metric(row,"MIN",w.min()+"","bpm");metric(row,"AVG",w.avg()+"","bpm");metric(row,"MAX",w.max()+"","bpm");c.addView(row);gap(c,8);
-            Integer cal=profile.calories(w);c.addView(label(cal==null?"Calories: complete your profile":(w.recordedCalories!=null?"Calories from file: ":"Estimated energy: ")+cal+" kcal",14,SECOND,false));gap(c,6);c.addView(label(w.samples.size()+" samples saved • CRC OK",12,SECOND,false));
-            if(prefs.getLong("exported_"+key,0)>0){gap(c,6);c.addView(label("✓ FIT exported",13,TEAL,true));}
-            gap(c,4);addBtn(c,"Export FIT",true,()->exportDialog(key,w));
-            actionPair(c,btn("Heart rate chart",false,()->showChart(w)),btn("Save original",false,()->{try{save(Files.readAllBytes(new File(rawDir(),key).toPath()),key);}catch(Exception ex){toast(ex.getMessage());}}));
-            Button remove=btn("Delete from phone",false,()->confirmDeleteWorkout(key,w));
-            if(!busy)remove.setTextColor(0xffa12622);
-            remove.setEnabled(!busy);
-            addAction(c,remove);
+    boolean canDeleteLocal(){return !busy&&(!ready||ble.settingsTried);}
+    void updateTraining(){
+        if(page!=0||storageSummary==null)return;
+        setDeviceText(storageSummary,!ready?"Connect the H613 to download workouts":!listKnown?(busy?"Waiting for the workout list…":"Workout list not retrieved yet"):remote.isEmpty()?"No files reported by the strap.":remote.size()+" on strap • "+remaining().size()+" new");
+        setDeviceText(workoutRefresh,ready?"Refresh list":busy||ble.scanning?"View connection":"Connect strap");
+        boolean available=deviceActionsAvailable();
+        workoutRefresh.setEnabled(!ready||available);
+        ArrayList<String> remain=remaining();
+        setDeviceText(workoutDownloadAll,listKnown?"Download all ("+remain.size()+")":"Download all");
+        workoutDownloadAll.setEnabled(available&&listKnown&&!remain.isEmpty());
+        LinkedHashSet<String> wanted=new LinkedHashSet<>();
+        if(ready)for(String n:remote)if(!alreadyFetched(n))wanted.add(n);
+        ScrollPosition pos=remoteList.isLaidOut()&&!remoteCards.keySet().equals(wanted)?captureScroll():null;
+        updateRemoteCards(available&&listKnown);
+        if(pos!=null)restoreScroll(pos);
+        for(Button remove:localDeleteButtons.values()){
+            boolean enabled=canDeleteLocal();
+            if(remove.isEnabled()!=enabled){remove.setEnabled(enabled);remove.setTextColor(enabled?0xffa12622:0xff78888b);}
         }
     }
+    void updateRemoteCards(boolean enabled){
+        LinkedHashSet<String> wanted=new LinkedHashSet<>();
+        if(ready)for(String n:remote)if(!alreadyFetched(n))wanted.add(n);
+        for(String n:new ArrayList<>(remoteCards.keySet()))if(!wanted.contains(n)){
+            remoteList.removeView(remoteCards.remove(n));remoteButtons.remove(n);remoteCardSignatures.remove(n);
+        }
+        int index=0;
+        for(String n:wanted){
+            boolean deleted=deletedLocally(n);
+            String signature=Boolean.toString(deleted);
+            LinearLayout row=remoteCards.get(n);
+            if(row==null||!signature.equals(remoteCardSignatures.get(n))){
+                if(row!=null)remoteList.removeView(row);
+                row=card(remoteList);anchor(row,"remote:"+n);row.addView(label(n,16,INK,true));gap(row,5);
+                row.addView(label(deleted?"On strap • removed from phone":"On strap • ready to download",13,SECOND,false));
+                Button download=btn(deleted?"Download again":"Download",true,()->{
+                    if(deviceActionsAvailable()&&listKnown&&remote.contains(n)&&!alreadyFetched(n))ble.download(Collections.singleton(n));
+                });addAction(row,download);remoteCards.put(n,row);remoteButtons.put(n,download);remoteCardSignatures.put(n,signature);
+            }
+            placeCard(remoteList,row,index++);
+            remoteButtons.get(n).setEnabled(enabled);
+        }
+    }
+    void placeCard(LinearLayout parent,View child,int index){
+        if(parent.indexOfChild(child)==index)return;
+        ViewGroup.LayoutParams lp=child.getLayoutParams();parent.removeView(child);parent.addView(child,index,lp);
+    }
+    void drawLocal(){
+        if(workoutsList==null||page!=0)return;
+        for(String key:new ArrayList<>(localCards.keySet()))if(!local.containsKey(key)){
+            workoutsList.removeView(localCards.remove(key));localDeleteButtons.remove(key);localCardSignatures.remove(key);
+        }
+        if(local.isEmpty()){
+            if(emptyLocal==null){LinearLayout c=card(workoutsList);c.addView(label("No workouts downloaded yet.",14,SECOND,false));emptyLocal=c;}return;
+        }
+        if(emptyLocal!=null){workoutsList.removeView(emptyLocal);emptyLocal=null;}
+        ArrayList<Map.Entry<String,Fit.Workout>> items=new ArrayList<>(local.entrySet());items.sort((a,b)->Long.compare(b.getValue().start,a.getValue().start));
+        int index=0;
+        for(Map.Entry<String,Fit.Workout> e:items){
+            String key=e.getKey();Fit.Workout w=e.getValue();String sport=englishSport(prefs.getString("sport_"+key,defaultSport()));
+            boolean exported=prefs.getLong("exported_"+key,0)>0;
+            String signature=sport+"|"+exported;
+            LinearLayout c=localCards.get(key);
+            if(c==null||!signature.equals(localCardSignatures.get(key))){
+                if(c!=null)workoutsList.removeView(c);
+                c=card(workoutsList);anchor(c,"local:"+key);c.addView(label(sport,18,INK,true));gap(c,5);c.addView(label(timeFmt.format(w.instant())+"  •  "+duration(w.duration()),14,SECOND,false));gap(c,12);
+                LinearLayout row=horizontal();metric(row,"MIN",w.min()+"","bpm");metric(row,"AVG",w.avg()+"","bpm");metric(row,"MAX",w.max()+"","bpm");c.addView(row);gap(c,8);
+                Integer cal=profile.calories(w);c.addView(label(cal==null?"Calories: complete your profile":(w.recordedCalories!=null?"Calories from file: ":"Estimated energy: ")+cal+" kcal",14,SECOND,false));gap(c,6);c.addView(label(w.samples.size()+" samples saved • CRC OK",12,SECOND,false));
+                gap(c,6);c.addView(label(exported?"✓ FIT exported":"FIT not exported",13,exported?TEAL:SECOND,true));
+                gap(c,4);addBtn(c,"Export FIT",true,()->exportDialog(key,w));
+                actionPair(c,btn("Heart rate chart",false,()->showChart(w)),btn("Save original",false,()->{try{save(Files.readAllBytes(new File(rawDir(),key).toPath()),key);}catch(Exception ex){toast(ex.getMessage());}}));
+                Button remove=btn("Delete from phone",false,()->confirmDeleteWorkout(key,w));
+                boolean enabled=canDeleteLocal();remove.setEnabled(enabled);remove.setTextColor(enabled?0xffa12622:0xff78888b);addAction(c,remove);
+                localCards.put(key,c);localDeleteButtons.put(key,remove);localCardSignatures.put(key,signature);
+            }
+            placeCard(workoutsList,c,index++);
+        }
+    }
+    void refreshWorkouts(){
+        if(page!=0||workoutsList==null)return;
+        ScrollPosition pos=captureScroll();
+        drawLocal();updateTraining();
+        restoreScroll(pos);
+    }
     void confirmDeleteWorkout(String key,Fit.Workout w){
-        if(busy||!local.containsKey(key))return;
+        if(!canDeleteLocal()||!local.containsKey(key))return;
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("Delete workout?")
             .setMessage(timeFmt.format(w.instant())+"\n\nThis removes the copy from this app. The strap and any exported FIT files are not changed. You can manually download it again if it is still on the strap.")
             .setNegativeButton("Cancel",null)
@@ -240,7 +349,7 @@ public final class MainActivity extends Activity implements Ble.Listener {
         dialog.show();dialog.getButton(AlertDialog.BUTTON_POSITIVE).setTextColor(0xffa12622);
     }
     void deleteWorkout(String key){
-        if(busy||!local.containsKey(key)||!Protocol.safeName(key))return;
+        if(!canDeleteLocal()||!local.containsKey(key)||!Protocol.safeName(key))return;
         try{
             Files.deleteIfExists(new File(rawDir(),key).toPath());
             local.remove(key);
@@ -254,47 +363,89 @@ public final class MainActivity extends Activity implements Ble.Listener {
             e.remove("sport_"+key).remove("exported_"+key).apply();
             trace("Deleted local workout: "+key);
             toast("Workout deleted from phone");
-            if(page==0)render();
+            if(page==0)refreshWorkouts();
         }catch(IOException ex){toast("Could not delete: "+ex.getMessage());}
     }
-    void metric(LinearLayout row,String name,String value,String unit){LinearLayout v=vertical();v.addView(label(name,11,SECOND,true));gap(v,5);v.addView(label(value,25,INK,true));gap(v,3);v.addView(label(unit,12,SECOND,false));row.addView(v,new LinearLayout.LayoutParams(0,-2,1));}
+    TextView metric(LinearLayout row,String name,String value,String unit){LinearLayout v=vertical();v.addView(label(name,11,SECOND,true));gap(v,5);TextView number=label(value,25,INK,true);v.addView(number);gap(v,3);v.addView(label(unit,12,SECOND,false));row.addView(v,new LinearLayout.LayoutParams(0,-2,1));return number;}
     static String duration(long sec){return String.format(Locale.ROOT,"%02d:%02d:%02d",sec/3600,(sec/60)%60,sec%60);}
+    // During initial sync, brief idle gaps between BLE reads must not unlock controls.
+    boolean deviceActionsAvailable(){return ready&&!busy&&ble.settingsTried;}
+    void reserveLines(TextView view,int count){view.setMinLines(count);view.setMaxLines(count);view.setEllipsize(android.text.TextUtils.TruncateAt.END);}
+    void reserveStatusLines(TextView view){float scale=getResources().getConfiguration().fontScale;reserveLines(view,scale>1.5f?4:scale>1.15f?3:2);}
+    void reserveWidth(TextView view,String... samples){float max=0;for(String sample:samples)max=Math.max(max,view.getPaint().measureText(sample));view.setMinimumWidth((int)Math.ceil(max)+view.getPaddingLeft()+view.getPaddingRight());}
+    void keepSlot(View v,boolean show){int next=show?View.VISIBLE:View.INVISIBLE;if(v.getVisibility()!=next)v.setVisibility(next);}
+    void updateDevice(){
+        if(page!=1||deviceBattery==null)return;
+        String last=prefs.getString("last_address","");
+        setDeviceText(deviceAddress,(ready||busy)&&!activeAddress.isEmpty()?activeAddress:!last.isEmpty()?last:"No strap selected");
+        setDeviceText(deviceBattery,ready&&batteryLevel>=0?batteryLevel+"%":"—");
+        // Retain the last reported count while refreshing, then replace it with the result.
+        if(!ready||listKnown)setDeviceText(deviceWorkouts,ready&&listKnown?String.valueOf(remote.size()):"—");
+        setDeviceText(deviceFirmware,"Firmware: "+(ready&&!ble.firmware.isEmpty()?ble.firmware:"—"));
+        boolean available=deviceActionsAvailable();
+        setDeviceText(deviceConnection,ready?"Disconnect":busy?"Cancel connection":"Connect last strap");
+        deviceConnection.setEnabled(ready||busy||!last.isEmpty());
+        setDeviceText(deviceScan,ble.scanning?"Stop scan":"Scan for devices");
+        deviceScan.setEnabled(!ready&&!busy);
+        deviceEnterAddress.setEnabled(!ready&&!busy);
+        keepSlot(deviceProgress,busy||ble.scanning);
+        deviceRefresh.setEnabled(available);
+        deviceRefreshSettings.setEnabled(available);
+        boolean unknown=false;for(int value:ble.settings)if(value<0)unknown=true;
+        setDeviceText(deviceSettingsStatus,!ready?"Connect your strap to read settings.":ble.configAll?"Reading strap settings…":!ble.settingsTried?"Waiting for device settings…":unknown?"Some settings are unavailable.":"Settings read from strap.");
+        updatingDeviceSettings=true;
+        try{
+            for(int field=0;field<deviceSettings.length;field++){
+                TextView control=deviceSettings[field];
+                if(control==null)continue;
+                if(!ready||!ble.configAll){
+                    int value=ready?ble.settings[field]:-1;
+                    if(control instanceof Switch){
+                        Switch sw=(Switch)control;
+                        setDeviceText(deviceSettingStates[field],value<0?(ready&&ble.settingsTried?"Unavailable":"Not read"):value==1?"On":"Off");
+                        if(sw.isChecked()!=(value==1))sw.setChecked(value==1);
+                    }else{
+                        String text=value<0?(control instanceof Button?"—":ready&&ble.settingsTried?"Unavailable":"—"):(field==StrapSettings.SLEEP?value/60:value)+" "+deviceSettingUnits[field];
+                        setDeviceText(control,text);
+                    }
+                }
+                if(control instanceof Switch||control instanceof Button)
+                    control.setEnabled(available&&ble.settings[field]>=0);
+            }
+        }finally{updatingDeviceSettings=false;}
+        updateDiscoveryStatus();
+    }
+    void setDeviceText(TextView view,String value){if(!value.contentEquals(view.getText()))view.setText(value);}
     void devicePage(){
         LinearLayout c=card(body);anchor(c,"device-connection");c.addView(label("Magene H613",20,INK,true));gap(c,8);
-        String last=prefs.getString("last_address","");if(!last.isEmpty()){c.addView(label(last,13,SECOND,false));gap(c,8);}
-        if(ready){
-            LinearLayout row=horizontal();
-            metric(row,"BATTERY",batteryLevel>=0?batteryLevel+"%":"—","charge");
-            metric(row,"WORKOUTS",listKnown?String.valueOf(remote.size()):"—","on strap");
-            c.addView(row);gap(c,8);
-            c.addView(label("Firmware: "+ble.firmware,12,SECOND,false));gap(c,4);
-            Button refresh=btn("Refresh workouts",true,()->ble.readList());refresh.setEnabled(!busy);
-            addAction(c,refresh);addBtn(c,"Disconnect",false,this::disconnectManually);
-        }else if(busy){ProgressBar progress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);progress.setIndeterminate(true);c.addView(progress,new LinearLayout.LayoutParams(-1,dp(8)));addBtn(c,"Cancel connection",false,this::disconnectManually);}
-        else {
-            addBtn(c,"Scan for devices",true,this::scan);
-            if(!last.isEmpty())addBtn(c,"Connect last strap",false,()->connect(last));
-            addBtn(c,"Enter Bluetooth address",false,()->{EditText e=new EditText(this);e.setSingleLine(true);e.setHint("AA:BB:CC:DD:EE:FF");e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);new AlertDialog.Builder(this).setTitle("Strap address").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,v)->{String a=e.getText().toString().trim().toUpperCase(Locale.ROOT);if(android.bluetooth.BluetoothAdapter.checkBluetoothAddress(a))connect(a);else toast("Invalid address.");}).show();});
-        }
-        if(!ready&&!busy){header("Discovered devices");deviceList=vertical();body.addView(deviceList);drawDevices();}
-        else deviceList=null;
-        if(ready){
-            header("Strap settings");LinearLayout settingsCard=card(body);
-            settingSwitch(settingsCard,"Offline recording",StrapSettings.OFFLINE);rule(settingsCard);
-            settingSwitch(settingsCard,"Heart rate zone indicator",StrapSettings.LED);rule(settingsCard);
-            settingSwitch(settingsCard,"Heart rate alert",StrapSettings.ALERT);rule(settingsCard);
-            settingValue(settingsCard,"Alert threshold",StrapSettings.ALERT_BPM,"bpm",true);rule(settingsCard);
-            settingValue(settingsCard,"Maximum heart rate",StrapSettings.MAX_HR,"bpm",false);rule(settingsCard);
-            settingValue(settingsCard,"Auto-sleep delay",StrapSettings.SLEEP,"min",true);
-            Button refreshSettings=btn("Refresh settings",false,()->ble.readSettings());refreshSettings.setEnabled(!busy);gap(settingsCard,4);addAction(settingsCard,refreshSettings);
-        }
+        deviceAddress=label("No strap selected",13,SECOND,false);reserveLines(deviceAddress,1);c.addView(deviceAddress);gap(c,8);
+        LinearLayout row=horizontal();
+        deviceBattery=metric(row,"BATTERY","—","charge");
+        deviceWorkouts=metric(row,"WORKOUTS","—","on strap");
+        c.addView(row);gap(c,8);
+        deviceFirmware=label("Firmware: —",12,SECOND,false);reserveLines(deviceFirmware,1);c.addView(deviceFirmware);gap(c,8);
+        deviceProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);deviceProgress.setIndeterminate(true);c.addView(deviceProgress,new LinearLayout.LayoutParams(-1,dp(8)));keepSlot(deviceProgress,false);
+        deviceConnection=btn("Connect last strap",true,()->{if(ready||busy)disconnectManually();else{String last=prefs.getString("last_address","");if(!last.isEmpty())connect(last);}});addAction(c,deviceConnection);
+        deviceScan=btn("Scan for devices",false,()->{if(ble.scanning){ble.stopScan();ble.state("Scan stopped.");}else if(!ready&&!busy)scan();});addAction(c,deviceScan);
+        deviceEnterAddress=btn("Enter Bluetooth address",false,()->{EditText e=new EditText(this);e.setSingleLine(true);e.setHint("AA:BB:CC:DD:EE:FF");e.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);new AlertDialog.Builder(this).setTitle("Strap address").setView(e).setNegativeButton("Cancel",null).setPositiveButton("Connect",(d,v)->{String a=e.getText().toString().trim().toUpperCase(Locale.ROOT);if(android.bluetooth.BluetoothAdapter.checkBluetoothAddress(a)&&!ready&&!busy)connect(a);else if(!android.bluetooth.BluetoothAdapter.checkBluetoothAddress(a))toast("Invalid address.");}).show();});addAction(c,deviceEnterAddress);
+        deviceRefresh=btn("Refresh workouts",false,()->{if(deviceActionsAvailable())ble.readList();});addAction(c,deviceRefresh);
+        header("Discovered devices");deviceList=card(body);anchor(deviceList,"discovered-devices");drawDevices();
+        header("Strap settings");LinearLayout settingsCard=card(body);anchor(settingsCard,"strap-settings");
+        deviceSettingsStatus=label("",13,SECOND,false);reserveStatusLines(deviceSettingsStatus);settingsCard.addView(deviceSettingsStatus);gap(settingsCard,4);
+        settingSwitch(settingsCard,"Offline recording",StrapSettings.OFFLINE);rule(settingsCard);
+        settingSwitch(settingsCard,"Heart rate zone indicator",StrapSettings.LED);rule(settingsCard);
+        settingSwitch(settingsCard,"Heart rate alert",StrapSettings.ALERT);rule(settingsCard);
+        settingValue(settingsCard,"Alert threshold",StrapSettings.ALERT_BPM,"bpm",true);rule(settingsCard);
+        settingValue(settingsCard,"Maximum heart rate",StrapSettings.MAX_HR,"bpm",false);rule(settingsCard);
+        settingValue(settingsCard,"Auto-sleep delay",StrapSettings.SLEEP,"min",true);
+        deviceRefreshSettings=btn("Refresh settings",false,()->{if(deviceActionsAvailable())ble.readSettings();});gap(settingsCard,4);addAction(settingsCard,deviceRefreshSettings);
         // Firmware update UI is intentionally disabled until OTA installation is verified.
-        // firmwareCard();
-        header("Sync");LinearLayout sync=card(body);
+        header("Sync");LinearLayout sync=card(body);anchor(sync,"sync-settings");
         Switch connectSwitch=new Switch(this);connectSwitch.setText("Auto-connect");connectSwitch.setTextColor(INK);connectSwitch.setChecked(autoConnect());connectSwitch.setOnCheckedChangeListener((v,on)->prefs.edit().putBoolean("auto_connect",on).apply());connectSwitch.setMinHeight(dp(52));sync.addView(connectSwitch);rule(sync);
         Switch downloadSwitch=new Switch(this);downloadSwitch.setText("Auto-download new workouts");downloadSwitch.setTextColor(INK);downloadSwitch.setChecked(autoDownload());downloadSwitch.setOnCheckedChangeListener((v,on)->{prefs.edit().putBoolean("auto_download",on).apply();if(on&&ready&&!busy&&listKnown)ble.download(remaining());});downloadSwitch.setMinHeight(dp(52));sync.addView(downloadSwitch);
         gap(sync,8);sync.addView(label("The app disconnects the strap when it moves to the background, unless a transfer is in progress.",12,SECOND,false));
-        header("Diagnostics");LinearLayout log=card(body);log.addView(label("Bluetooth log",17,INK,true));gap(log,6);log.addView(label("Commands, responses and connection events.",13,SECOND,false));actionPair(log,btn("View log",false,this::showLog),btn("Copy log",false,this::copyLog));
+        header("Diagnostics");LinearLayout log=card(body);anchor(log,"diagnostics");log.addView(label("Bluetooth log",17,INK,true));gap(log,6);log.addView(label("Commands, responses and connection events.",13,SECOND,false));actionPair(log,btn("View log",false,this::showLog),btn("Copy log",false,this::copyLog));
+        updateDevice();
     }
     void firmwareCard(){
         header("Firmware");LinearLayout c=card(body);
@@ -342,7 +493,7 @@ public final class MainActivity extends Activity implements Ble.Listener {
     void showFirmwareDetails(){
         String details=fwStatus;
         if(fwOffer!=null&&!fwOffer.notes.isEmpty())details+="\n\n"+fwOffer.notes.substring(0,Math.min(fwOffer.notes.length(),2000));
-        String report="H613 Sync 0.1.6 — firmware diagnostics\n"+(fwDiagnostic.isEmpty()?"Device identity not read.":fwDiagnostic)
+        String report="H613 Sync 0.1.7 — firmware diagnostics\n"+(fwDiagnostic.isEmpty()?"Device identity not read.":fwDiagnostic)
             +(fwPackageReport.isEmpty()?"\n\nNo package metadata collected.":"\n\n"+fwPackageReport);
         details+="\n\n"+report+"\n\nAccount passwords and sessions are not stored. No firmware is written to the strap.";
         new AlertDialog.Builder(this).setTitle("Firmware details").setMessage(details)
@@ -452,34 +603,43 @@ public final class MainActivity extends Activity implements Ble.Listener {
             }).show();
     }
     void settingSwitch(LinearLayout card,String name,int field){
-        int value=ble.settings[field];
-        Switch control=new Switch(this);control.setText(value<0?name+" (unavailable)":name);control.setTextColor(value<0?SECOND:INK);
-        control.setMinHeight(dp(52));control.setChecked(value==1);control.setEnabled(value>=0&&!busy);control.setSwitchPadding(dp(12));
+        Switch control=new Switch(this);control.setText(name);control.setTextColor(SECOND);
+        control.setMinHeight(dp(48));control.setChecked(ble.settings[field]==1);control.setEnabled(false);control.setSwitchPadding(dp(12));
+        deviceSettings[field]=control;deviceSettingNames[field]=name;
         control.setOnCheckedChangeListener((v,on)->{
-            if(!ready||busy)return;
+            if(updatingDeviceSettings)return;
+            // Keep the switch on its last verified value until a read-back succeeds.
+            updatingDeviceSettings=true;
+            try{control.setChecked(ble.settings[field]==1);}finally{updatingDeviceSettings=false;}
+            if(!deviceActionsAvailable()||ble.settings[field]<0)return;
             if(field==StrapSettings.OFFLINE&&!on){
+                android.bluetooth.BluetoothGatt current=ble.gatt;
                 new AlertDialog.Builder(this).setTitle("Disable offline recording?")
                     .setMessage("New activities will not be recorded when the strap is offline.")
-                    .setNegativeButton("Cancel",(d,w)->render())
-                    .setOnCancelListener(d->render())
-                    .setPositiveButton("Disable",(d,w)->ble.setSetting(field,0)).show();
+                    .setNegativeButton("Cancel",null)
+                    .setPositiveButton("Disable",(d,w)->{
+                        if(ble.gatt==current&&deviceActionsAvailable()&&ble.settings[field]==1)ble.setSetting(field,0);
+                    }).show();
             }else ble.setSetting(field,on?1:0);
         });
         card.addView(control);
+        TextView state=label("Not read",12,SECOND,false);reserveLines(state,1);deviceSettingStates[field]=state;card.addView(state);gap(card,4);
     }
     void settingValue(LinearLayout card,String name,int field,String unit,boolean editable){
-        int value=ble.settings[field];
         LinearLayout row=horizontal();row.setMinimumHeight(dp(52));
         TextView title=label(name,15,INK,false);row.addView(title,new LinearLayout.LayoutParams(0,-2,1));
-        String text=value<0?"Unavailable":(field==StrapSettings.SLEEP?value/60:value)+" "+unit;
+        deviceSettingNames[field]=name;deviceSettingUnits[field]=unit;
         if(editable){
-            Button change=btn(value<0?"—":text,false,()->editSetting(name,field,unit));change.setEnabled(value>=0&&!busy);row.addView(change,new LinearLayout.LayoutParams(-2,-2));
-        }else row.addView(label(text,14,SECOND,false));
+            Button change=btn("—",false,()->editSetting(name,field,unit));change.setEnabled(false);
+            reserveWidth(change,field==StrapSettings.SLEEP?"255 min":"220 bpm","—");deviceSettings[field]=change;row.addView(change,new LinearLayout.LayoutParams(-2,-2));
+        }else{
+            TextView value=label("—",14,SECOND,false);reserveWidth(value,"Unavailable","220 bpm");value.setGravity(Gravity.END);deviceSettings[field]=value;row.addView(value);
+        }
         card.addView(row);
     }
     void editSetting(String name,int field,String unit){
-        if(!ready||busy||ble.settings[field]<0)return;
-        boolean sleep=field==StrapSettings.SLEEP;EditText input=new EditText(this);
+        if(!deviceActionsAvailable()||ble.settings[field]<0)return;
+        android.bluetooth.BluetoothGatt current=ble.gatt;boolean sleep=field==StrapSettings.SLEEP;EditText input=new EditText(this);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);input.setSingleLine(true);input.setText(String.valueOf(sleep?ble.settings[field]/60:ble.settings[field]));
         LinearLayout content=vertical();pad(content,16);content.addView(label(sleep?"1–255 minutes":"65–220 bpm",14,SECOND,false));content.addView(input);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(name+" ("+unit+")").setView(content)
@@ -489,32 +649,65 @@ public final class MainActivity extends Activity implements Ble.Listener {
                 int value=Integer.parseInt(input.getText().toString().trim());
                 if(sleep&&(value<1||value>255))throw new IllegalArgumentException();if(sleep)value*=60;
                 if(!StrapSettings.valid(field,value))throw new IllegalArgumentException();
-                if(!ready||busy){dialog.dismiss();return;}
+                if(ble.gatt!=current||!deviceActionsAvailable()){dialog.dismiss();return;}
                 dialog.dismiss();ble.setSetting(field,value);
             }catch(IllegalArgumentException ex){input.setError("Enter a value in the displayed range.");}
         });
     }
-    void drawDevices(){if(deviceList==null||page!=1)return;deviceList.removeAllViews();if(devices.isEmpty()){deviceList.addView(label("No strap found yet.",14,SECOND,false));gap(deviceList,12);}for(Map.Entry<String,String> e:devices.entrySet()){
-        String a=e.getKey();LinearLayout c=card(deviceList);LinearLayout r=horizontal();LinearLayout name=vertical();name.addView(label(e.getValue(),17,INK,true));name.addView(label(a,13,SECOND,false));r.addView(name,new LinearLayout.LayoutParams(0,-2,1));Button connect=btn("Connect",true,()->connect(a));r.addView(connect,new LinearLayout.LayoutParams(dp(100),dp(48)));c.addView(r);
-    }}
+    LinearLayout discoveryRow(TextView name,TextView address,Button action){
+        LinearLayout row=vertical();row.setMinimumHeight(dp(72));row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,dp(8),0,dp(8));
+        LinearLayout info=vertical();reserveLines(name,1);reserveLines(address,1);info.addView(name);gap(info,4);info.addView(address);
+        reserveWidth(action,"Connect","Connected","Connecting…");
+        if(getResources().getConfiguration().screenWidthDp<360||getResources().getConfiguration().fontScale>1.15f){row.addView(info);addAction(row,action);}
+        else{LinearLayout line=horizontal();line.addView(info,new LinearLayout.LayoutParams(0,-2,1));LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-2,-2);ap.leftMargin=dp(8);line.addView(action,ap);row.addView(line);}
+        return row;
+    }
+    void updateDiscoveryStatus(){
+        if(discoveryTitle!=null){setDeviceText(discoveryTitle,ble.scanning?"Searching…":"No devices found");setDeviceText(discoverySubtitle,ble.scanning?"Waiting for nearby straps":ready?"Disconnect to scan again":"Scan for your strap");}
+        for(Map.Entry<String,Button> e:discoveredButtons.entrySet()){
+            boolean selected=e.getKey().equals(activeAddress);Button b=e.getValue();
+            setDeviceText(b,selected&&ready?"Connected":selected&&busy?"Connecting…":"Connect");b.setEnabled(!ready&&!busy);
+        }
+    }
+    void drawDevices(){
+        if(deviceList==null||page!=1)return;
+        boolean change=!discoveredCards.keySet().equals(devices.keySet())||devices.isEmpty()&&emptyDiscovered==null;
+        ScrollPosition pos=change&&deviceList.isLaidOut()?captureScroll():null;
+        for(String a:new ArrayList<>(discoveredCards.keySet()))if(!devices.containsKey(a)){
+            deviceList.removeView(discoveredCards.remove(a));discoveredNames.remove(a);discoveredButtons.remove(a);
+        }
+        if(devices.isEmpty()){
+            if(emptyDiscovered==null){discoveryTitle=label("No devices found",15,INK,true);discoverySubtitle=label("Scan for your strap",13,SECOND,false);Button placeholder=btn("Connect",true,()->{});keepSlot(placeholder,false);emptyDiscovered=discoveryRow(discoveryTitle,discoverySubtitle,placeholder);deviceList.addView(emptyDiscovered);}
+        }else{
+            if(emptyDiscovered!=null){deviceList.removeView(emptyDiscovered);emptyDiscovered=null;discoveryTitle=null;discoverySubtitle=null;}
+            for(Map.Entry<String,String> e:devices.entrySet()){
+                String a=e.getKey();TextView nameLabel=discoveredNames.get(a);
+                if(nameLabel!=null){setDeviceText(nameLabel,e.getValue());continue;}
+                nameLabel=label(e.getValue(),15,INK,true);Button connect=btn("Connect",true,()->{if(!ready&&!busy)connect(a);});
+                LinearLayout item=discoveryRow(nameLabel,label(a,13,SECOND,false),connect);deviceList.addView(item);anchor(item,"discovered:"+a);
+                discoveredCards.put(a,item);discoveredNames.put(a,nameLabel);discoveredButtons.put(a,connect);
+            }
+        }
+        updateDiscoveryStatus();if(pos!=null)restoreScroll(pos);
+    }
     @Override public void trace(String line){if(traces.size()>=350)traces.removeFirst();traces.addLast(java.time.LocalTime.now().format(DateTimeFormatter.ofPattern("HH:mm:ss.SSS"))+"  "+line);}
-    String logText(){return "H613 Sync 0.1.6 • Android "+Build.VERSION.RELEASE+"\n"+String.join("\n",traces);}
+    String logText(){return "H613 Sync 0.1.7 • Android "+Build.VERSION.RELEASE+"\n"+String.join("\n",traces);}
     void copyLog(){android.content.ClipboardManager c=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);c.setPrimaryClip(ClipData.newPlainText("H613 Sync BLE",logText()));toast("Log copied");}
     void showLog(){ScrollView sc=new ScrollView(this);TextView t=label(logText(),12,INK,false);t.setTypeface(Typeface.MONOSPACE);t.setTextIsSelectable(true);pad(t,16);sc.addView(t);new AlertDialog.Builder(this).setTitle("Bluetooth log").setView(sc).setNegativeButton("Close",null).setPositiveButton("Copy",(d,w)->copyLog()).show();}
     boolean permission(){if(checkSelfPermission(Manifest.permission.BLUETOOTH_SCAN)==PackageManager.PERMISSION_GRANTED&&checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)==PackageManager.PERMISSION_GRANTED)return true;requestPermissions(new String[]{Manifest.permission.BLUETOOTH_SCAN,Manifest.permission.BLUETOOTH_CONNECT},PERM);return false;}
     void scan(){if(!permission())return;devices.clear();drawDevices();ble.scan();}
     void connect(String address){if(!permission())return;manualDisconnected=false;activeAddress=address;ble.connect(address);}
     @Override public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);if(r==PERM){if(g.length==2&&g[0]==0&&g[1]==0)scan();else toast("Bluetooth requires Nearby devices permission.");}}
-    @Override public void status(String s,boolean r,boolean b){boolean changed=ready!=r||busy!=b;status=s;ready=r;busy=b;if(r&&!activeAddress.isEmpty()&&!activeAddress.equals(prefs.getString("last_address","")))prefs.edit().putString("last_address",activeAddress).apply();if(!r){listKnown=false;remote.clear();fwInfo=null;fwOffer=null;if(!fwWorking&&fwSession!=null)fwStatus="Connect the strap to check for updates.";}if(s.startsWith("Reading workout list"))listKnown=false;if(statusView!=null)statusView.setText(s);updateBadge();if(changed&&page!=2)render();else updateFirmwareUI();if(!foreground&&r&&!b&&ble!=null)ble.disconnect();}
+    @Override public void status(String s,boolean r,boolean b){status=s;ready=r;busy=b;if(r&&!activeAddress.isEmpty()&&!activeAddress.equals(prefs.getString("last_address","")))prefs.edit().putString("last_address",activeAddress).apply();if(!r){listKnown=false;remote.clear();fwInfo=null;fwOffer=null;if(!fwWorking&&fwSession!=null)fwStatus="Connect the strap to check for updates.";}if(s.startsWith("Reading workout list"))listKnown=false;if(statusView!=null)setDeviceText(statusView,s);updateBadge();if(page==1)updateDevice();else if(page==0)updateTraining();else updateFirmwareUI();if(!foreground&&r&&!b&&ble!=null)ble.disconnect();}
     @Override public void device(String n,String a){if(!Objects.equals(devices.put(a,n),n))drawDevices();}
     @Override public void files(List<String> list){
-        if(!ready)return;remote.clear();remote.addAll(list);listKnown=true;if(page==0||page==1)render();
+        if(!ready)return;remote.clear();remote.addAll(list);listKnown=true;if(page==0)refreshWorkouts();else if(page==1)updateDevice();
         if(autoDownload()&&foreground){ArrayList<String> pending=remaining();trace("Auto-sync: "+pending.size()+" new / "+list.size()+" on strap");if(!pending.isEmpty())ble.download(pending);}
     }
-    @Override public void battery(int level){batteryLevel=level;if(page==1&&ready)render();}
+    @Override public void battery(int level){batteryLevel=level;if(page==1&&ready)updateDevice();}
     File rawDir(){File dir=new File(getFilesDir(),"originals");dir.mkdirs();return dir;}
     void loadLocal(){File[] files=rawDir().listFiles();if(files!=null)for(File f:files){try{if(Protocol.safeName(f.getName())){Fit.Workout w=Fit.parse(Files.readAllBytes(f.toPath()));local.put(f.getName(),w);fingerprints.putIfAbsent(SyncIndex.fingerprint(w),f.getName());}}catch(Exception ignored){}}}
-    @Override public void file(String name,byte[] bytes){try{String key=storeRaw(name,bytes);if(!activeAddress.isEmpty())prefs.edit().putString(SyncIndex.association(activeAddress,name),key).apply();trace("Saved and verified: "+name+" → "+key);if(page==0)render();}catch(Exception e){toast("Could not save: "+e.getMessage());ble.fail("Local storage error.");}}
+    @Override public void file(String name,byte[] bytes){try{String key=storeRaw(name,bytes);if(!activeAddress.isEmpty())prefs.edit().putString(SyncIndex.association(activeAddress,name),key).apply();trace("Saved and verified: "+name+" → "+key);if(page==0)refreshWorkouts();}catch(Exception e){toast("Could not save: "+e.getMessage());ble.fail("Local storage error.");}}
     String storeRaw(String key,byte[] bytes)throws IOException{
         Fit.Workout w=Fit.parse(bytes);if(!Protocol.safeName(key))throw new IOException("Invalid filename.");
         String fp=SyncIndex.fingerprint(w);String existing=fingerprints.get(fp);if(existing!=null&&local.containsKey(existing)){trace("Duplicate skipped: "+key);return existing;}
@@ -564,7 +757,7 @@ public final class MainActivity extends Activity implements Ble.Listener {
             .setNegativeButton("Cancel",null).setPositiveButton("Save FIT",(d,v)->{
                 try{String sport=sports[choice[0]];prefs.edit().putString("sport_"+key,sport).apply();Integer kcal=profile.calories(w);
                     byte[] b=Fit.export(w,ids[choice[0]],kcal);Fit.Workout check=Fit.parse(b);if(check.samples.size()!=w.samples.size())throw new IOException("Incomplete export.");
-                    save(b,sport.replace(' ','_')+"_"+nameFmt.format(w.instant())+".fit",key);render();
+                    save(b,sport.replace(' ','_')+"_"+nameFmt.format(w.instant())+".fit",key);refreshWorkouts();
                 }catch(Exception e){toast("Export error: "+e.getMessage());}
             }).show();
     }
@@ -573,7 +766,7 @@ public final class MainActivity extends Activity implements Ble.Listener {
     void openFit(){openingDocument=true;startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),OPEN);}
     byte[] readUri(Uri uri)throws IOException{try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null)throw new IOException("File unavailable");ByteArrayOutputStream o=new ByteArrayOutputStream();byte[] b=new byte[8192];int n;while((n=in.read(b))!=-1){if(o.size()+n>25_000_000)throw new IOException("File too large");o.write(b,0,n);}return o.toByteArray();}}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);openingDocument=false;if(result!=RESULT_OK||data==null||data.getData()==null){if(request==SAVE){pendingExport=null;pendingExportKey=null;}return;}
-        try{if(request==SAVE&&pendingExport!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"w")){if(out==null)throw new IOException("Unable to save.");out.write(pendingExport);}pendingExport=null;if(pendingExportKey!=null){prefs.edit().putLong("exported_"+pendingExportKey,System.currentTimeMillis()).apply();pendingExportKey=null;if(page==0)render();}toast("Saved "+pendingName);}else if(request==OPEN){byte[] b=readUri(data.getData());Fit.Workout w=Fit.parse(b);String key=Long.toHexString(w.start).toUpperCase(Locale.ROOT)+".fit";storeRaw(key,b);page=0;render();toast("FIT imported");}}catch(Exception e){toast("Error: "+e.getMessage());}}
+        try{if(request==SAVE&&pendingExport!=null){try(OutputStream out=getContentResolver().openOutputStream(data.getData(),"w")){if(out==null)throw new IOException("Unable to save.");out.write(pendingExport);}pendingExport=null;if(pendingExportKey!=null){prefs.edit().putLong("exported_"+pendingExportKey,System.currentTimeMillis()).apply();pendingExportKey=null;if(page==0)refreshWorkouts();}toast("Saved "+pendingName);}else if(request==OPEN){byte[] b=readUri(data.getData());Fit.Workout w=Fit.parse(b);String key=Long.toHexString(w.start).toUpperCase(Locale.ROOT)+".fit";storeRaw(key,b);if(page==0)refreshWorkouts();else{page=0;render();}toast("FIT imported");}}catch(Exception e){toast("Error: "+e.getMessage());}}
     void toast(String msg){Toast.makeText(this,msg,Toast.LENGTH_LONG).show();}
     @Override protected void onDestroy(){fwDestroyed=true;fwSession=null;fwInfo=null;fwOffer=null;fwExecutor.shutdownNow();if(ble!=null)ble.disconnect();super.onDestroy();}
 }

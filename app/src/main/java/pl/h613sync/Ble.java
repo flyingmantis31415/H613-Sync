@@ -36,11 +36,11 @@ final class Ble {
     void clearTimeout(){if(timeout!=null)h.removeCallbacks(timeout);timeout=null;}
     void fail(String msg){
         if(fwPage>=0){finishFirmwareIdentity(null,msg);return;}
-        boolean wasListing=listing,wasConfig=configField>=0;
+        boolean wasConfig=configField>=0;
         if(wasConfig)settings[configField]=-1;
         clearTimeout();if(settle!=null)h.removeCallbacks(settle);
         resetConfig();listing=false;transfer=null;queue.clear();busy=false;state(msg);
-        if(wasListing||wasConfig)scheduleBattery();
+        if(ready)scheduleBattery();
     }
     void stopScan(){if(scanning&&scanner!=null)try{scanner.stopScan(scanCallback);}catch(Exception ignored){}scanning=false;h.removeCallbacks(stopSearch);}
     final Runnable stopSearch=()->{stopScan();if(gatt==null)state("Scan complete. Select your strap.");};
@@ -52,7 +52,7 @@ final class Ble {
         }catch(Exception e){fail(e.getMessage());}});}
         @Override public void onScanFailed(int code){h.post(()->{stopScan();state("Scan error: "+code);});}
     };
-    void scan(){try{if(adapter==null||!adapter.isEnabled()){state("Turn on Bluetooth.");return;}disconnect();scanner=adapter.getBluetoothLeScanner();if(scanner==null){state("Bluetooth unavailable.");return;}scanning=true;scanner.startScan(scanCallback);state("Searching for H613…");h.postDelayed(stopSearch,12000);}catch(Exception e){fail(e.toString());}}
+    void scan(){try{if(adapter==null||!adapter.isEnabled()){state("Turn on Bluetooth.");return;}disconnect();scanner=adapter.getBluetoothLeScanner();if(scanner==null){state("Bluetooth unavailable.");return;}scanning=true;scanner.startScan(scanCallback);state("Searching for H613…");h.postDelayed(stopSearch,12000);}catch(Exception e){stopScan();fail(e.toString());}}
     void connect(String address){
         disconnect();try{
             if(adapter==null||!adapter.isEnabled()){state("Turn on Bluetooth.");return;}

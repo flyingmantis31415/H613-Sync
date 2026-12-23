@@ -59,7 +59,7 @@ final class FirmwareApi {
         String nonce=Base64.getEncoder().encodeToString(rand),ts=Long.toString(System.currentTimeMillis()/1000);
         c.setRequestProperty("Content-Type","application/json");
         c.setRequestProperty("Accept","application/json");
-        c.setRequestProperty("User-Agent","H613Sync/0.1.6");
+        c.setRequestProperty("User-Agent","H613Sync/0.1.7");
         c.setRequestProperty("app-name","onelapfit");c.setRequestProperty("app-version","1.9.4");c.setRequestProperty("version","1.9.4");
         c.setRequestProperty("platform","44");c.setRequestProperty("deviceid",deviceId);
         c.setRequestProperty("language","en");c.setRequestProperty("app-language","en");c.setRequestProperty("timezone","UTC");
